@@ -170,3 +170,20 @@ def test_evaluate_and_table_on_tiny():
         assert [r["model"] for r in rows] == ["random", "popularity"]
         assert all(0 <= r["recall@3"] <= 1 and 0 <= r["coverage"] <= 1 for r in rows)
         assert format_table(rows).count("\n") == 3
+
+
+def test_split_fraction_must_be_open_interval():
+    rs = [Rating(1, i, 4.0, i) for i in range(10)]
+    for bad in (0, 1, -0.1, 1.5):
+        with pytest.raises(ValueError):
+            global_time_split(rs, test_frac=bad)
+    assert global_time_split(rs, test_frac=0.5)[1]  # a legal value still works
+
+
+def test_run_eval_default_data_is_repo_relative_not_cwd_relative():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("run_eval", Path(__file__).parent.parent / "scripts" / "run_eval.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    d = Path(mod.DEFAULT_DATA)
+    assert d.is_absolute() and d == Path(__file__).parent.parent / "data" / "ml-latest-small"

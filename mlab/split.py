@@ -9,6 +9,8 @@ from mlab.data import dedupe_latest
 def global_time_split(ratings: Sequence[Rating], test_frac: float = 0.2) -> tuple[list[Rating], list[Rating]]:
     """Cutoff = ts of the last train row in time order; train has ts <= cutoff, test has ts > cutoff strictly.
     Ties at the cutoff go to train, so the test fraction can be smaller than asked (never larger)."""
+    if not 0 < test_frac < 1:
+        raise ValueError(f"test_frac must be in (0, 1), got {test_frac}")
     rs = sorted(dedupe_latest(ratings), key=lambda r: r.ts)
     if not rs:
         return [], []
