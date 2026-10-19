@@ -1,0 +1,90 @@
+"""Query parser: pulls year/decade/genre filters and mood synonyms out of free text, leaves the rest as search terms."""
+import re
+from dataclasses import dataclass
+
+from mlab.search.text import fold, stem, words
+
+# word (after folding) -> genre keys it implies; all genres in a query must match (animated family = Animation AND Children)
+GENRE_WORDS: dict[str, tuple[str, ...]] = {
+    "scifi": ("scifi",), "animated": ("animation",), "animation": ("animation",), "cartoon": ("animation",),
+    "cartoons": ("animation",), "family": ("children",), "kids": ("children",), "kid": ("children",),
+    "children": ("children",), "childrens": ("children",), "scary": ("horror",), "horror": ("horror",),
+    "spooky": ("horror",), "creepy": ("horror",), "funny": ("comedy",), "comedy": ("comedy",),
+    "comedies": ("comedy",), "hilarious": ("comedy",), "romantic": ("romance",), "romance": ("romance",),
+    "romcom": ("romance", "comedy"), "action": ("action",), "adventure": ("adventure",),
+    "thriller": ("thriller",), "thrillers": ("thriller",), "suspense": ("thriller",), "suspenseful": ("thriller",),
+    "crime": ("crime",), "gangster": ("crime",), "heist": ("crime",), "mystery": ("mystery",),
+    "whodunit": ("mystery",), "drama": ("drama",), "dramas": ("drama",), "fantasy": ("fantasy",),
+    "war": ("war",), "western": ("western",), "westerns": ("western",), "cowboy": ("western",),
+    "musical": ("musical",), "musicals": ("musical",), "documentary": ("documentary",),
+    "documentaries": ("documentary",), "noir": ("filmnoir",), "imax": ("imax",),
+}
+# multi-word spellings collapsed before splitting
+PHRASES = [(r"\bscience[ -]?fiction\b|\bsci[ -]?fi\b|\bsf\b", "scifi"), (r"\bfilm[ -]?noir\b", "noir"),
+           (r"\brom[ -]?com\b|\bromantic comed(?:y|ies)\b", "romcom"),
+           (r"\bmind[ -]?(?:bending|blowing)\b", "mindbending"), (r"\bfeel[ -]?good\b", "heartwarming")]
+# mood words -> extra terms that user tags/titles actually use
+EXPAND: dict[str, tuple[str, ...]] = {
+    "mindbending": ("mindfuck", "twist", "surreal"), "twisty": ("twist", "ending"),
+    "heartwarming": ("heartwarming", "feel", "good", "uplifting"), "dark": ("dark", "gritty"),
+    "gritty": ("gritty", "dark"), "atmospheric": ("atmospheric",), "quirky": ("quirky", "offbeat"),
+    "cult": ("cult", "classic"),
+}
+STOP = set("a an the of and or in on at for from with about some any me my to is are movie movies film films "
+           "good best great old new show watch find early mid late like that which".split())
+
+_DECADE4 = re.compile(r"(?<!\w)(1[89]\d|20[0-2])0'?s(?!\w)")
+_DECADE2 = re.compile(r"(?<!\w)'?(\d)0'?s(?!\w)")
+_RANGE = re.compile(r"(?<!\d)(1[89]\d\d|20[0-2]\d)\s*(?:-|to)\s*(1[89]\d\d|20[0-2]\d)(?!\d)")
+_BOUND = re.compile(r"\b(before|until|after|since)\s+(1[89]\d\d|20[0-2]\d)\b")
+
+
+@dataclass(frozen=True)
+class Parsed:
+    terms: tuple[str, ...] = ()
+    genres: frozenset[str] = frozenset()
+    year_min: int | None = None
+    year_max: int | None = None
+
+    @property
+    def empty(self) -> bool:
+        return not (self.terms or self.genres or self.year_min is not None or self.year_max is not None)
+
+
+def parse(query: str) -> Parsed:
+    q = fold(query)
+    lo: list[int] = []
+    hi: list[int] = []
+
+    def decade(m: re.Match, d4: bool) -> str:
+        d = int(m.group(1)) * 10 if d4 else (1900 + int(m.group(1)) * 10 if int(m.group(1)) >= 2 else 2000 + int(m.group(1)) * 10)
+        lo.append(d), hi.append(d + 9)
+        return " "
+
+    def rng(m: re.Match) -> str:
+        a, b = sorted((int(m.group(1)), int(m.group(2))))
+        lo.append(a), hi.append(b)
+        return " "
+
+    def bound(m: re.Match) -> str:
+        y = int(m.group(2))
+        {"before": lambda: hi.append(y - 1), "until": lambda: hi.append(y),
+         "after": lambda: lo.append(y + 1), "since": lambda: lo.append(y)}[m.group(1)]()
+        return " "
+
+    q = _RANGE.sub(rng, q)
+    q = _BOUND.sub(bound, q)
+    q = _DECADE4.sub(lambda m: decade(m, True), q)
+    q = _DECADE2.sub(lambda m: decade(m, False), q)
+    for pat, rep in PHRASES:
+        q = re.sub(pat, rep, q)
+    genres: set[str] = set()
+    terms: list[str] = []
+    for w in words(q):
+        if w in GENRE_WORDS:
+            genres.update(GENRE_WORDS[w])
+        elif w in EXPAND:
+            terms.extend(stem(t) for t in EXPAND[w])
+        elif w not in STOP:
+            terms.append(stem(w))
+    return Parsed(tuple(terms), frozenset(genres), max(lo) if lo else None, min(hi) if hi else None)
