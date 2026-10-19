@@ -1,0 +1,5 @@
+IMPLEMENTER B. Branch feature/recommender. Read PLAN.md, README.md, mlab/contracts.py first.
+Build under mlab/recommenders/ (Recommender protocol): item-kNN (cosine + shrinkage), matrix factorization ALS in numpy (explicit and implicit), content/genre-profile, simple hybrid (rank fusion or weighted). Cold-start falls back to popularity. Never return anything in `exclude`; deterministic with a seed. Do NOT edit mlab/contracts.py.
+feature/data-eval (loader, splits, metrics) is written in parallel and is not on main yet: test against tests/fixtures/tiny with a tiny loader inside tests/; write scripts/compare_recommenders.py importing mlab.data/split/metrics that fails clearly if absent (planner wires it after merge).
+Tests offline, specific assertions (excluded never returned, deterministic, cold-start path, k > catalogue, user with one rating, item nobody rated). docs/RECOMMENDER-NOTES.md: the math and chosen hyperparameters, no invented results.
+Small commits on your branch only, no pushes, no data committed. Final report: what exists, test count, what you did NOT verify (no accuracy numbers you did not run).
