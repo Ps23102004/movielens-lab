@@ -34,4 +34,4 @@ class ItemKNN(BaseRecommender):
 
     def _scores(self, user_row: int) -> np.ndarray | None:
         w = self.W[user_row].toarray().ravel()
-        return self._mask_unrated((self.S @ w).astype(np.float64))
+        return self._mask_unrated((self.S @ w.astype(np.float32)).astype(np.float64))  # float32 @ float64 would upcast the whole S per call
