@@ -49,7 +49,7 @@ MUTANTS = [
     ("mlab/search/base.py", "if k <= 0 or not query.strip():", "if not query.strip():", "negative k not rejected"),
     ("mlab/search/query.py", "max(lo) if lo else None", "min(lo) if lo else None", "parser takes loosest lower year bound"),
     ("mlab/search/query.py", '"before": lambda: hi.append(y - 1)', '"before": lambda: hi.append(y)', "'before 1980' includes 1980"),
-    ("mlab/search/dense.py", "except (OSError, ValueError, KeyError) as e:", "except (ValueError, KeyError) as e:", "ollama down is not caught"),
+    ("mlab/search/dense.py", "except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException) as e:", "except (ValueError, KeyError, TypeError, http.client.HTTPException) as e:", "ollama down is not caught"),
     ("mlab/search/dense.py", "m = self._mask(p)[order]", "m = np.ones(len(order), dtype=bool)", "dense ignores filters"),
     ("mlab/search/dense.py", "if len(out) != len(texts):", "if False:", "embedding count mismatch accepted"),
     ("mlab/search/hybrid.py", "if self._parsed(query).terms:", "if True:", "fused embeds pure-filter queries"),

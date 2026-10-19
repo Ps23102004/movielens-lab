@@ -17,7 +17,7 @@ def _pairs(rs):
 def test_global_split_no_time_leak_no_pair_overlap(seed):
     rng = random.Random(seed)
     rs = rand_ratings(rng)
-    frac = rng.choice([0.0, 0.1, 0.2, 0.5, 0.9, 1.0])
+    frac = rng.choice([0.1, 0.2, 0.5, 0.9])  # 0.0 / 1.0 are rejected, see test_global_split_rejects_degenerate_fractions
     train, test = global_time_split(rs, frac)
     if train and test:
         assert max(r.ts for r in train) <= min(r.ts for r in test), "train must not be later than test"
@@ -29,6 +29,12 @@ def test_global_split_no_time_leak_no_pair_overlap(seed):
         assert train, "train never empty for non-empty input"
         n = len(dedupe_latest(rs))
         assert len(test) <= n - max(1, int(n * (1 - frac))), "test fraction may shrink on ties, never grow"
+
+
+@pytest.mark.parametrize("frac", [0.0, 1.0])
+def test_global_split_rejects_degenerate_fractions(frac):
+    with pytest.raises(ValueError):
+        global_time_split(rand_ratings(random.Random(0)), frac)
 
 
 @pytest.mark.parametrize("seed", SEEDS)

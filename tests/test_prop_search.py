@@ -93,6 +93,7 @@ def test_bm25_results_respect_parsed_filters(seed):
     movies, tags, rng = _catalogue(seed)
     by_id = {m.item: m for m in movies}
     s = Bm25Searcher().index(movies, tags)
+    unparsed = Bm25Searcher(parse_queries=False).index(movies, tags)
     for _ in range(25):
         q = _rand_query(rng)
         p = parse(q)
@@ -103,14 +104,15 @@ def test_bm25_results_respect_parsed_filters(seed):
             continue
         assert len(out) == len(set(out)) <= k and set(out) <= set(by_id)
         flags = [_passes(by_id[i], p) for i in out]
-        # in-filter hits first; only if they run out may text matches outside the filter pad the tail
-        assert flags == sorted(flags, reverse=True), (q, out)
         n_in = sum(_passes(m, p) and (not p.terms or s.scores(p.terms)[n] > 0) for n, m in enumerate(movies))
-        assert sum(flags) == min(k, n_in), (q, k, n_in)
-        if sum(flags) == len(out) or n_in >= k:
-            assert all(flags), (q, out)
-        if not p.empty and not p.terms and n_in >= k:  # pure-filter query with enough matches: every result passes
-            assert all(flags)
+        has_filter = bool(p.genres) or p.year_min is not None or p.year_max is not None
+        if n_in == 0 and p.terms and has_filter:
+            # contract: filter + words match nothing -> retry with the raw words, no filter (the parse may have eaten a title)
+            assert out == unparsed.search(q, k), (q, out)
+            continue
+        # contract: no padding, so every result passes the filter and the list is as long as the matches allow
+        assert all(_passes(by_id[i], p) for i in out), (q, out)
+        assert len(out) == min(k, n_in), (q, k, n_in)
 
 
 @pytest.mark.parametrize("seed", range(10))
@@ -123,9 +125,6 @@ def test_bm25_deterministic_and_prefix_consistent(seed):
         assert s.search(q, 5) == s.search(q, 30)[:5]
 
 
-@pytest.mark.xfail(strict=True, reason="BUG: personalised re-rank (BaseSearcher.search) sorts the BM25 list *including the out-of-filter "
-                                       "padding* by 60/(60+rank)+0.2*genre_overlap, so padding can leapfrog in-filter hits even when "
-                                       "the filter has >= k matches (e.g. 'since 2000 ghost' with 12 hits)")
 def test_personalised_search_keeps_filter_hits_when_enough():
     for seed in range(10):
         movies, tags, rng = _catalogue(seed)
@@ -141,7 +140,7 @@ def test_personalised_search_keeps_filter_hits_when_enough():
 
 @pytest.mark.parametrize("seed", range(10))
 def test_personalised_search_without_padding_stays_in_filter(seed):
-    """Control for the xfail above: when the filtered set is >= the 50-deep rerank window nothing can leapfrog."""
+    """Control for the test above: when the filtered set is >= the 50-deep rerank window nothing can leapfrog."""
     movies, tags, rng = _catalogue(seed, 400)
     by_id = {m.item: m for m in movies}
     s = Bm25Searcher(liked_genres={1: rng.sample(GENRES, 3)}).index(movies, tags)
@@ -289,9 +288,13 @@ BAD_SHAPES = {
 }
 
 
-@pytest.mark.parametrize("body,why", BAD_SHAPES.values(), ids=BAD_SHAPES.keys())
-@pytest.mark.xfail(strict=True, reason="BUG: OllamaEmbedder.embed leaks non-EmbedUnavailable exceptions on malformed-but-valid JSON, "
-                                       "so DenseSearcher.index / HybridSearcher.index crash instead of falling back to BM25")
+# TypeError is now mapped to EmbedUnavailable; ragged/non-numeric rows still raise ValueError from np.asarray outside the try.
+STILL_BROKEN = pytest.mark.xfail(strict=True, reason="BUG: OllamaEmbedder.embed leaks ValueError from np.asarray on malformed-but-valid JSON, "
+                                                     "so DenseSearcher.index / HybridSearcher.index crash instead of falling back to BM25")
+
+
+@pytest.mark.parametrize("body,why", [pytest.param(*v, id=k, marks=[STILL_BROKEN] if k in ("ragged vectors", "non-numeric") else [])
+                                      for k, v in BAD_SHAPES.items()])
 def test_ollama_hostile_json_shapes_fail_soft(monkeypatch, body, why):
     _patch_urlopen(monkeypatch, lambda req, timeout=None: _Resp(body))
     movies, tags, _ = _catalogue(6, 10)
