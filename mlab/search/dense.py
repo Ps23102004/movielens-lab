@@ -1,5 +1,6 @@
 """Dense retrieval through a local Ollama embedding model. No cloud calls; vectors cached on disk; fails soft."""
 import hashlib
+import http.client
 import json
 import logging
 import urllib.request
@@ -30,7 +31,8 @@ class OllamaEmbedder:
             try:
                 with urllib.request.urlopen(req, timeout=self.timeout) as r:
                     out.extend(json.load(r)["embeddings"])
-            except (OSError, ValueError, KeyError) as e:  # URLError/timeout/refused are OSError; bad JSON is ValueError
+            except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException) as e:
+                # URLError/timeout/refused are OSError; bad JSON is ValueError; IncompleteRead is only an HTTPException; a JSON null is TypeError
                 raise EmbedUnavailable(str(e)) from e
         if len(out) != len(texts):
             raise EmbedUnavailable("embedding count mismatch")
@@ -64,8 +66,15 @@ class DenseSearcher(BaseSearcher):
             key = hashlib.sha1((model + "\n" + "\n".join(docs)).encode()).hexdigest()[:16]
             path = self.cache_dir / f"emb-{model.replace(':', '_').replace('/', '_')}-{key}.npy"
             if path.exists():
-                self.matrix = np.load(path)
-                return
+                try:
+                    cached = np.load(path)
+                except (ValueError, OSError, EOFError) as e:  # truncated/garbage cache file: re-embed and overwrite it
+                    log.warning("ignoring unreadable embedding cache %s (%s)", path, e)
+                else:
+                    if cached.ndim == 2 and len(cached) == len(docs):
+                        self.matrix = cached
+                        return
+                    log.warning("ignoring embedding cache %s with shape %s", path, cached.shape)
         try:
             self.matrix = self.embedder.embed(docs) if docs else np.zeros((0, 1), dtype=np.float32)
         except EmbedUnavailable as e:

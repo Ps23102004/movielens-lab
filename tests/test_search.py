@@ -1,4 +1,6 @@
 import csv
+import http.client
+import io
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -309,3 +311,42 @@ def test_quality_words_kept_when_nothing_else_remains():
 
 def test_quality_word_only_query_searches(titles):
     assert titles.search("good", 3) == [13]
+
+
+# ---- dense cache and transport failures (finding 5) ---------------------------------------------------------------------
+@pytest.mark.parametrize("junk", [b"garbage, not an npy file", b"", b"\x93NUMPY\x01\x00truncated"])
+def test_dense_corrupt_cache_is_rebuilt(tiny, tmp_path, junk):
+    e = FakeEmbedder()
+    DenseSearcher(e, cache_dir=tmp_path).index(*tiny)
+    (path,) = tmp_path.glob("*.npy")
+    path.write_bytes(junk)
+    d = DenseSearcher(e, cache_dir=tmp_path).index(*tiny)
+    assert d.available and e.calls == 2  # re-embedded instead of crashing
+    assert DenseSearcher(e, cache_dir=tmp_path).index(*tiny).available and e.calls == 2  # and the cache was healed
+
+
+def test_dense_wrong_shape_cache_is_rebuilt(tiny, tmp_path):
+    e = FakeEmbedder()
+    DenseSearcher(e, cache_dir=tmp_path).index(*tiny)
+    (path,) = tmp_path.glob("*.npy")
+    np.save(path, np.zeros((2, 3), dtype=np.float32))
+    assert DenseSearcher(e, cache_dir=tmp_path).index(*tiny).available and e.calls == 2
+
+
+def test_embedder_maps_http_client_errors(monkeypatch):
+    def incomplete(*a, **k):
+        raise http.client.IncompleteRead(b"par", 10)
+    monkeypatch.setattr("urllib.request.urlopen", incomplete)
+    with pytest.raises(EmbedUnavailable):
+        OllamaEmbedder().embed(["x"])
+    monkeypatch.setattr("urllib.request.urlopen", lambda *a, **k: io.BytesIO(b"null"))  # valid JSON, wrong shape -> TypeError
+    with pytest.raises(EmbedUnavailable):
+        OllamaEmbedder().embed(["x"])
+
+
+def test_dense_survives_incomplete_read_at_index_time(tiny, monkeypatch):
+    def incomplete(*a, **k):
+        raise http.client.IncompleteRead(b"")
+    monkeypatch.setattr("urllib.request.urlopen", incomplete)
+    d = DenseSearcher(OllamaEmbedder()).index(*tiny)
+    assert not d.available and d.search("alien", 3) == []
