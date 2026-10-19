@@ -28,7 +28,11 @@ class HybridSearcher(BaseSearcher):
     def _ranked(self, query: str, depth: int) -> list[int]:
         d = max(depth, 100)
         score: dict[int, float] = {}
-        for lst in (self.bm25._ranked(query, d), self.dense._ranked(query, d)):
+        # pure filter queries ("sci-fi 90s") have no text to embed; BM25's popularity ordering beats dense there (run1 vs run2)
+        lists = [self.bm25._ranked(query, d)]
+        if self._parsed(query).terms:
+            lists.append(self.dense._ranked(query, d))
+        for lst in lists:
             for r, i in enumerate(lst):
                 score[i] = score.get(i, 0.0) + 1.0 / (RRF_K + r + 1)
         return sorted(score, key=lambda i: -score[i])[:depth]

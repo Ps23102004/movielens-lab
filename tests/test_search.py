@@ -231,3 +231,9 @@ def test_ollama_server_error_and_connection_refused(mock_ollama, tiny):
     assert not DenseSearcher(OllamaEmbedder(url="http://127.0.0.1:9", timeout=2)).index(*tiny).available  # nothing listens on :9
     with pytest.raises(EmbedUnavailable):
         OllamaEmbedder(url="http://127.0.0.1:9", timeout=2).embed(["x"])
+
+
+def test_fused_skips_dense_for_pure_filter_queries(tiny):
+    h = HybridSearcher(FakeEmbedder()).index(*tiny)
+    b = Bm25Searcher().index(*tiny)
+    assert h.search("animated family", 5) == b.search("animated family", 5)
