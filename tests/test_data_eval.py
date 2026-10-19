@@ -187,3 +187,34 @@ def test_run_eval_default_data_is_repo_relative_not_cwd_relative():
     spec.loader.exec_module(mod)
     d = Path(mod.DEFAULT_DATA)
     assert d.is_absolute() and d == Path(__file__).parent.parent / "data" / "ml-latest-small"
+
+
+def _load_script(name):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).parent.parent / "scripts" / f"{name}.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_loader_treats_no_genres_listed_as_empty(tmp_path):
+    (tmp_path / "movies.csv").write_text("movieId,title,genres\n1,Blank (2000),(no genres listed)\n2,Real (2001),Drama|Comedy\n")
+    from mlab.data import load_movies
+    assert [m.genres for m in load_movies(tmp_path)] == [(), ("Drama", "Comedy")]
+
+
+def test_eval_search_headline_excludes_title_kind_but_keeps_per_kind(capsys):
+    es = _load_script("eval_search")
+
+    class Stub:
+        name = "stub"
+
+        def search(self, q, k, user=None):
+            return [1] if q == "hit" else []
+
+    qs = [{"q": "hit", "kind": "title", "relevant": ["A"]}, {"q": "miss", "kind": "filter", "relevant": ["A"]}]
+    es.report("t", [Stub()], qs, {"A": 1}, 10)
+    row = next(l for l in capsys.readouterr().out.splitlines() if l.startswith("stub"))
+    cols = row.split()
+    assert cols[1:5] == ["0.000", "0.000", "0.500", "0.500"]  # headline = filter only; (all) keeps the title hit
+    assert "1.00/1.00" in cols and "0.00/0.00" in cols  # per-kind table keeps both kinds
