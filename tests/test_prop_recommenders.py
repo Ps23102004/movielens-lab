@@ -160,3 +160,28 @@ def test_collaborative_models_never_recommend_unrated_items_before_rated_ones(se
         out = rec.recommend(u, 1000, set())
         flags = [i in rated for i in out]
         assert flags == sorted(flags, reverse=True), "a never-rated item outranks a rated one"
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_hybrid_single_component_preserves_component_order(seed):
+    """RRF over one component must be a strictly order-preserving transform of that component's ranking."""
+    train, movies, _ = rand_dataset(seed)
+    if not train:
+        return
+    knn = ItemKNN(shrink=2.0)
+    hyb = Hybrid([(knn, 1.0)]).fit(train, movies)
+    for u in sorted({r.user for r in train}):
+        assert hyb.recommend(u, 1000, set()) == [int(i) for i in knn.items[knn.ranking(u, set())]], (seed, u)
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_hybrid_item_ranked_first_by_all_components_ranks_first(seed):
+    train, movies, _ = rand_dataset(seed)
+    if not train:
+        return
+    comps = [(ItemKNN(shrink=2.0), 1.0), (ALS(implicit=True, factors=4, iters=3, seed=seed), 1.0), (GenreProfile(), 0.5)]
+    hyb = Hybrid(comps).fit(train, movies)
+    for u in sorted({r.user for r in train}):
+        tops = {int(rec.items[rec.ranking(u, set())[0]]) for rec, _ in comps}
+        if len(tops) == 1:
+            assert hyb.recommend(u, 1, set()) == [tops.pop()], (seed, u)

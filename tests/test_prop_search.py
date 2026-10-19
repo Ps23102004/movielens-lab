@@ -298,3 +298,26 @@ def test_ollama_hostile_json_shapes_fail_soft(monkeypatch, body, why):
     with pytest.raises(EmbedUnavailable):
         OllamaEmbedder().embed(["a", "b"])
     assert not HybridSearcher(OllamaEmbedder()).index(movies, tags).dense_available
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_bm25_orders_by_score_then_popularity(seed):
+    movies, tags, rng = _catalogue(seed)
+    s = Bm25Searcher().index(movies, tags)
+    pos = {m.item: n for n, m in enumerate(movies)}
+    for _ in range(20):
+        q = " ".join(rng.sample(["story", "night", "dark", "ghost", "love", "city", "road", "pixar", "twist"], rng.randint(1, 3)))
+        p = parse(q)
+        out = s.search(q, 200)
+        sc = s.scores(p.terms)
+        keys = [(-sc[pos[i]], -s.pop[pos[i]]) for i in out]
+        assert keys == sorted(keys), q
+
+
+def test_parse_multiple_bounds_take_the_tightest():
+    assert parse("since 1990 since 1995").year_min == 1995
+    assert parse("after 1990 since 1985").year_min == 1991
+    assert parse("before 2000 until 1990").year_max == 1990
+    assert parse("before 2000 before 1990").year_max == 1989
+    p = parse("1990s since 1995")
+    assert (p.year_min, p.year_max) == (1995, 1999)

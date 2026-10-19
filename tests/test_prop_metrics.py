@@ -140,3 +140,13 @@ def test_evaluate_rows_are_bounded(seed):
                 assert v >= 0.0 and not math.isnan(v), (key, v)
                 if key != "novelty":
                     assert v <= 1.0 + 1e-12, (key, v)
+
+
+def test_evaluate_threshold_boundary_is_inclusive():
+    from mlab.contracts import Movie, Rating
+    movies = [Movie(i, f"M{i}", None, ()) for i in (1, 2, 3)]
+    train = [Rating(1, 1, 5.0, 1), Rating(2, 1, 5.0, 1), Rating(2, 2, 5.0, 2)]
+    for value, users in ((4.0, 1), (3.99, 0), (4.5, 1)):
+        test = [Rating(1, 3, value, 9)]
+        row = evaluate([PopularityRecommender()], train, test, movies, k=3, threshold=4.0)[0]
+        assert row["users"] == users, value
