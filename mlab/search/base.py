@@ -4,8 +4,8 @@ from typing import Sequence
 import numpy as np
 
 from mlab.contracts import Movie
-from mlab.search.query import Parsed, parse
-from mlab.search.text import gkey
+from mlab.search.query import Parsed, parse, title_keys
+from mlab.search.text import gkey, tokenize
 
 
 class BaseSearcher:
@@ -27,6 +27,7 @@ class BaseSearcher:
         self.pop = np.array([self.popularity.get(m.item, 0) if self.popularity is not None else len(tags.get(m.item, ()))
                              for m in self.movies], dtype=np.float64)
         self.tags = tags
+        self._titles = title_keys(m.title for m in self.movies)
         self._build()
         return self
 
@@ -34,8 +35,11 @@ class BaseSearcher:
 
     def _parsed(self, query: str) -> Parsed:
         if self.parse_queries:
-            return parse(query)
-        from mlab.search.text import tokenize
+            return parse(query, self._titles)
+        return self._raw(query)
+
+    @staticmethod
+    def _raw(query: str) -> Parsed:
         return Parsed(tuple(tokenize(query)))
 
     def _mask(self, p: Parsed) -> np.ndarray:
