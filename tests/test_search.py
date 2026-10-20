@@ -363,3 +363,20 @@ def test_dense_and_fused_return_fewer_than_k_rather_than_break_the_filter(q, wan
     for s in (Bm25Searcher(), DenseSearcher(FakeEmbedder()), HybridSearcher(FakeEmbedder())):
         out = s.index(FILTER_CATALOGUE, {}).search(q, 3)
         assert set(out) == want and len(out) == len(want), (s.name, q, out)
+
+
+def test_fused_pure_filter_query_ignores_dense_order():
+    class Rigged:  # documents sit on the axes in catalogue order; every query points at the *least* popular movie
+        model = "rigged"
+
+        def embed(self, texts):
+            if len(texts) == 1:
+                return np.array([[0.0, 0.0, 1.0]], dtype=np.float32)
+            return np.eye(3, dtype=np.float32)[:len(texts)]
+
+    movies = [Movie(i, f"Spook {i} (1990)", 1990, ("Horror",)) for i in (1, 2, 3)]
+    pop = {1: 3, 2: 2, 3: 1}
+    bm25 = Bm25Searcher(popularity=pop).index(movies, {}).search("horror", 3)
+    assert bm25 == [1, 2, 3]
+    assert DenseSearcher(Rigged(), popularity=pop).index(movies, {}).search("horror", 3)[0] == 3  # dense alone disagrees
+    assert HybridSearcher(Rigged(), popularity=pop).index(movies, {}).search("horror", 3) == bm25  # fused: filter-only, BM25 order

@@ -2,6 +2,7 @@
 import io
 import json
 import random
+import re
 import urllib.error
 
 import numpy as np
@@ -48,17 +49,23 @@ def test_parse_whitespace_and_case_insensitive():
         assert parse(q) == parse("sci-fi 90s")
 
 
-@pytest.mark.parametrize("q", ["sci-fi 90s", "action before 1980", "drama since 2010", "1994-1999 thriller", "foo bar 1995"])
-def test_parse_idempotent_on_plain_terms_and_order_free(q):
+@pytest.mark.parametrize("q,genres,lo,hi,terms", [
+    ("sci-fi 90s", {"scifi"}, 1990, 1999, ()),
+    ("action before 1980", {"action"}, None, 1979, ()),
+    ("drama since 2010", {"drama"}, 2010, None, ()),
+    ("1994-1999 thriller", {"thriller"}, 1994, 1999, ()),
+    ("foo bar 1995", set(), None, None, ("foo", "bar", "1995")),
+])
+def test_parse_expected_value_and_order_free(q, genres, lo, hi, terms):
     p = parse(q)
-    words_ = q.split()
+    assert (set(p.genres), p.year_min, p.year_max, p.terms) == (genres, lo, hi, terms)
+    # shuffle whitespace-separated units, keeping "before 1980"-style bounds as one unit; the parse must not depend on order
+    units = re.findall(r"(?:before|after|since|until) \d{4}|\S+", q)
     rng = random.Random(7)
     for _ in range(10):
-        rng.shuffle(words_)
-        shuffled = parse(" ".join(words_))
-        # word order may break multi-word tokens ("before 1980"); only claim the genre set is stable when no bound words
-        if not any(w in ("before", "after", "since", "until") for w in words_) and "-" not in q.replace("sci-fi", ""):
-            assert shuffled.genres == p.genres and sorted(shuffled.terms) == sorted(p.terms)
+        rng.shuffle(units)
+        shuffled = parse(" ".join(units))
+        assert (shuffled.genres, shuffled.year_min, shuffled.year_max, sorted(shuffled.terms)) == (p.genres, lo, hi, sorted(terms)), units
 
 
 # ---- BM25: filters in the parsed query are respected --------------------------------------------------------------
