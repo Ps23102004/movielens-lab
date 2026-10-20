@@ -27,6 +27,11 @@ def tokenize(s: str) -> list[str]:
     return [stem(w) for w in words(s)]
 
 
+# Dataset spellings that differ from the parser genre keys (MovieLens 100K spells it "Children's").
+_GENRE_ALIASES = {"childrens": "children"}
+
+
 def gkey(genre: str) -> str:
-    """'Sci-Fi' -> 'scifi', 'Film-Noir' -> 'filmnoir'."""
-    return "".join(words(genre))
+    """'Sci-Fi' -> 'scifi', "Children's" -> 'children', 'Film-Noir' -> 'filmnoir' (same keys the query parser emits)."""
+    k = "".join(words(genre))
+    return _GENRE_ALIASES.get(k, k)

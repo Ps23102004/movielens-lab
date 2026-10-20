@@ -1,0 +1,15 @@
+title self-retrieval hit@10: 1677/1682 = 0.9970
+first misses: ['Kids (1995)', 'City of Lost Children, The (1995)', 'War, The (1994)', 'Awfully Big Adventure, An (1995)', 'Show, The (1995)']
+'comedy 90s': 10 results, filter compliance 1.00
+'action 1980s': 10 results, filter compliance 1.00
+'horror': 10 results, filter compliance 1.00
+'children animation': 10 results, filter compliance 1.00
+'drama 1970s': 10 results, filter compliance 1.00
+'sci-fi 90s': 10 results, filter compliance 1.00
+'romance comedy': 10 results, filter compliance 1.00
+'documentary': 10 results, filter compliance 1.00
+'war 1960s': 3 results, filter compliance 1.00
+'western': 10 results, filter compliance 1.00
+'thriller 1990s': 10 results, filter compliance 1.00
+'musical': 10 results, filter compliance 1.00
+worst filter compliance: 1.00
