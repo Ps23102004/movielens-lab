@@ -12,6 +12,7 @@ import pytest
 from mlab.contracts import Movie
 from mlab.search import Bm25Searcher, DenseSearcher, EmbedUnavailable, HybridSearcher, OllamaEmbedder, parse
 from mlab.search.query import title_keys
+from mlab.search.text import gkey
 from mlab.search.text import words
 
 TINY = Path(__file__).parent / "fixtures" / "tiny"
@@ -295,10 +296,26 @@ def test_parse_title_fallback_is_catalogue_driven():
     assert parse("horror", keys).genres == {"horror"}  # one word is never promoted to a title
 
 
-def test_filter_plus_residual_words_with_no_hit_retries_unparsed(titles):
-    # "1999" is plain text, so no title spells the query; Mystery filter + "men 1999" hits nothing -> unparsed retry
+def test_title_with_bare_year_still_found_without_dropping_filters(titles):
+    # "1999" is plain text; the whole query "mystery men 1999" is a title plus its year, so the genre reading is skipped
     assert titles.search("mystery men 1999", 1) == [4]
     assert titles.search("scary 1980s", 5) == []  # no residual words: a plain empty filter result stays empty
+
+
+FILTER_FIRST = [Movie(1, "Batman (1989)", 1989, ("Action", "Crime")), Movie(2, "Batman & Robin (1997)", 1997, ("Action", "Adventure")),
+                Movie(3, "Zombie Flesh (1979)", 1979, ("Horror",)), Movie(4, "Rebecca (1940)", 1940, ("Drama", "Mystery")),
+                Movie(5, "Gaslight (1944)", 1944, ("Drama", "Thriller")), Movie(6, "Pinocchio (1940)", 1940, ("Animation", "Children"))]
+
+
+@pytest.mark.parametrize("q,want", [("batman 1950s", []), ("zombie 1940s", []), ("batman 1980s", [1]), ("batman before 1950", []),
+                                    ("batman since 1990", [2]), ("zombie horror 1980s", []), ("batman comedy", [])])
+def test_a_parsed_filter_is_never_dropped_when_nothing_matches(q, want):
+    assert Bm25Searcher().index(FILTER_FIRST, {}).search(q, 5) == want, q
+    p = parse(q)
+    for s in (DenseSearcher(FakeEmbedder()), HybridSearcher(FakeEmbedder())):  # semantic: may return neighbours, never filter-breakers
+        out = s.index(FILTER_FIRST, {}).search(q, 5)
+        assert all((p.year_min is None or m.year >= p.year_min) and (p.year_max is None or m.year <= p.year_max)
+                   and p.genres <= {gkey(g) for g in m.genres} for m in FILTER_FIRST if m.item in out), (s.name, q, out)
 
 
 def test_quality_words_kept_when_nothing_else_remains():
@@ -380,3 +397,23 @@ def test_fused_pure_filter_query_ignores_dense_order():
     assert bm25 == [1, 2, 3]
     assert DenseSearcher(Rigged(), popularity=pop).index(movies, {}).search("horror", 3)[0] == 3  # dense alone disagrees
     assert HybridSearcher(Rigged(), popularity=pop).index(movies, {}).search("horror", 3) == bm25  # fused: filter-only, BM25 order
+
+
+# ---- title protection does not depend on the article being typed ---------------------------------------------------------
+ARTICLE_CATALOGUE = [Movie(1, "City of Lost Children, The (1995)", 1995, ("Adventure", "Sci-Fi")),
+                     Movie(2, "Home Alone (1990)", 1990, ("Children", "Comedy")), Movie(3, "Lost Boys, The (1987)", 1987, ("Horror",)),
+                     Movie(4, "The Kid Detective (2020)", 2020, ("Comedy", "Mystery")), Movie(5, "Kid, The (1921)", 1921, ("Drama",)),
+                     Movie(6, "Funny Games (1997)", 1997, ("Thriller",)), Movie(7, "Funny Girl (1968)", 1968, ("Comedy", "Musical"))]
+ARTICLE_POP = {1: 1, 2: 100, 3: 5, 4: 1, 5: 1, 6: 1, 7: 100}
+
+
+@pytest.mark.parametrize("q,item", [("city of lost children", 1), ("the city of lost children", 1), ("City Of Lost Children, The", 1),
+                                    ("kid detective", 4), ("the kid detective", 4), ("lost boys", 3), ("the funny games", 6)])
+def test_title_found_with_or_without_leading_or_trailing_article(q, item):
+    s = Bm25Searcher(popularity=ARTICLE_POP).index(ARTICLE_CATALOGUE, {})
+    assert s.search(q, 1) == [item], q
+
+
+def test_article_variants_in_title_keys():
+    keys = title_keys(["City of Lost Children, The (1995)", "The Kid Detective (2020)", "Amour, L' (2012)"])
+    assert {"the city of lost children", "city of lost children", "the kid detective", "kid detective", "l amour", "amour"} <= keys

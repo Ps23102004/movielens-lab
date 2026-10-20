@@ -47,12 +47,6 @@ class Bm25Searcher(BaseSearcher):
         mask = self._mask(p)
         s = self.scores(p.terms)
         hit = s > 0 if p.terms else np.ones_like(mask)
-        if p.terms and self.parse_queries and not (mask & hit).any() and (p.genres or p.year_min is not None or p.year_max is not None):
-            # the filter plus the residual words match nothing ("mystery men 1999": Mystery Men is not a Mystery); the
-            # parse probably ate part of a title, so retry with the raw words and no filter
-            p = self._raw(query)
-            mask, s = np.ones(len(self.movies), dtype=bool), self.scores(p.terms)
-            hit = s > 0
         out = self._order(np.flatnonzero(mask & hit), s)
         if self.pad and len(out) < depth and not mask.all():  # filtered set too small: pad with text matches outside the filter
             out = np.concatenate([out, self._order(np.flatnonzero(~mask & (s > 0)), s)])

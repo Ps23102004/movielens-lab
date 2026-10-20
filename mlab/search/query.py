@@ -43,11 +43,14 @@ _YEAR_END = re.compile(r"\s*\(\d{4}\)\s*$")
 _AKA = re.compile(r"\(a\.k\.a\.\s*([^)]*)\)")
 _PAREN = re.compile(r"\([^)]*\)")
 _ARTICLE = re.compile(r"^(.*), (the|a|an|les|le|la|el|il|das|der|die|l')$")
+ARTICLES = frozenset("the a an les le la el il das der die l".split())
+_BARE_YEAR = re.compile(r"(1[89]|20)\d\d")
 
 
 def title_keys(titles) -> frozenset[str]:
-    """Normalised spellings of catalogue titles ('Kid, The (1921)' -> 'the kid' and 'thekid'; a.k.a. names and parenthetical
-    translations are indexed too) so parse() can tell that 'war games' or 'scary movie' is a title, not a genre request."""
+    """Normalised spellings of catalogue titles ('Kid, The (1921)' -> 'the kid', 'kid' and the joined 'thekid'/'kid'; a.k.a. names
+    and parenthetical translations are indexed too) so parse() can tell that 'war games' or 'scary movie' is a title, not a
+    genre request, whether or not the user types the leading article."""
     keys: set[str] = set()
     for t in titles:
         t = _YEAR_END.sub("", t)
@@ -55,8 +58,9 @@ def title_keys(titles) -> frozenset[str]:
             for name in {n, _PAREN.sub("", n)}:
                 m = _ARTICLE.match(fold(name.strip()))
                 toks = tokenize(f"{m.group(2)} {m.group(1)}" if m else name)
-                if toks:
-                    keys.update((" ".join(toks), "".join(toks)))
+                for v in (toks, toks[1:] if toks and toks[0] in ARTICLES else []):  # with and without the article
+                    if v:
+                        keys.update((" ".join(v), "".join(v)))
     return frozenset(keys)
 
 
@@ -117,11 +121,19 @@ def parse(query: str, titles: frozenset[str] | None = None) -> Parsed:
             weak.append(stem(w))
         elif w not in STOP:
             terms.append(stem(w))
-    if titles and len(plain) >= 2 and (genres or weak):
-        if " ".join(plain) in titles:
-            return Parsed(tuple(plain), frozenset(), year_min, year_max)
-        if "".join(plain) in titles:  # "war games" for "WarGames": the joined spelling is the only indexed token
-            return Parsed((*plain, "".join(plain)), frozenset(), year_min, year_max)
+    if titles and len(plain) >= 2 and (genres or weak):  # only when the WHOLE query is a title: filters are never dropped otherwise
+        cands = [plain]
+        if _BARE_YEAR.fullmatch(plain[-1]):
+            cands.append(plain[:-1])  # "mystery men 1999": a title plus its year
+        m = _ARTICLE.match(q.strip())  # catalogue style typed as the query: "city of lost children, the"
+        if m:
+            cands.append(tokenize(m.group(1)))
+        cands += [c[1:] for c in cands if c[0] in ARTICLES]  # "the city of lost children" vs a catalogue key without the article
+        for c in cands:
+            if len(c) >= 2 and " ".join(c) in titles:
+                return Parsed(tuple(plain), frozenset(), year_min, year_max)
+            if len(c) >= 2 and "".join(c) in titles:  # "war games" for "WarGames": the joined spelling is the only indexed token
+                return Parsed((*plain, "".join(c)), frozenset(), year_min, year_max)
     if not (terms or genres or lo or hi):
         terms = weak
     return Parsed(tuple(terms), frozenset(genres), year_min, year_max)

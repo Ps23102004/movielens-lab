@@ -100,7 +100,6 @@ def test_bm25_results_respect_parsed_filters(seed):
     movies, tags, rng = _catalogue(seed)
     by_id = {m.item: m for m in movies}
     s = Bm25Searcher().index(movies, tags)
-    unparsed = Bm25Searcher(parse_queries=False).index(movies, tags)
     for _ in range(25):
         q = _rand_query(rng)
         p = parse(q)
@@ -110,14 +109,8 @@ def test_bm25_results_respect_parsed_filters(seed):
             assert out == [], q
             continue
         assert len(out) == len(set(out)) <= k and set(out) <= set(by_id)
-        flags = [_passes(by_id[i], p) for i in out]
         n_in = sum(_passes(m, p) and (not p.terms or s.scores(p.terms)[n] > 0) for n, m in enumerate(movies))
-        has_filter = bool(p.genres) or p.year_min is not None or p.year_max is not None
-        if n_in == 0 and p.terms and has_filter:
-            # contract: filter + words match nothing -> retry with the raw words, no filter (the parse may have eaten a title)
-            assert out == unparsed.search(q, k), (q, out)
-            continue
-        # contract: no padding, so every result passes the filter and the list is as long as the matches allow
+        # contract: no padding and no unfiltered retry, so every result passes the filter and the list is as long as the matches allow
         assert all(_passes(by_id[i], p) for i in out), (q, out)
         assert len(out) == min(k, n_in), (q, k, n_in)
 
@@ -343,7 +336,4 @@ def test_dense_and_fused_results_respect_parsed_filters(seed):
         p = parse(q)
         k = rng.choice([1, 5, 40, 500])
         assert all(_passes(by_id[i], p) for i in dense.search(q, k)), ("dense", q)
-        # fused inherits BM25's documented unparsed retry when filter + words match nothing; otherwise it must stay in the filter
-        n_in = sum(_passes(m, p) and (not p.terms or bm25.scores(p.terms)[n] > 0) for n, m in enumerate(movies))
-        if n_in or not p.terms:
-            assert all(_passes(by_id[i], p) for i in fused.search(q, k)), ("fused", q)
+        assert all(_passes(by_id[i], p) for i in fused.search(q, k)), ("fused", q)
