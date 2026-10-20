@@ -1,4 +1,4 @@
-"""Leakage-free splits. Both dedupe (user,item) first, keeping the latest rating."""
+"""Splits. global_time_split has no time leakage; leave_last_out does not (other users' later ratings stay in train). Both dedupe (user,item) first, keeping the latest rating."""
 from collections import defaultdict
 from typing import Sequence
 

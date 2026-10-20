@@ -2,6 +2,7 @@
 import io
 import json
 import random
+import re
 import urllib.error
 
 import numpy as np
@@ -48,17 +49,23 @@ def test_parse_whitespace_and_case_insensitive():
         assert parse(q) == parse("sci-fi 90s")
 
 
-@pytest.mark.parametrize("q", ["sci-fi 90s", "action before 1980", "drama since 2010", "1994-1999 thriller", "foo bar 1995"])
-def test_parse_idempotent_on_plain_terms_and_order_free(q):
+@pytest.mark.parametrize("q,genres,lo,hi,terms", [
+    ("sci-fi 90s", {"scifi"}, 1990, 1999, ()),
+    ("action before 1980", {"action"}, None, 1979, ()),
+    ("drama since 2010", {"drama"}, 2010, None, ()),
+    ("1994-1999 thriller", {"thriller"}, 1994, 1999, ()),
+    ("foo bar 1995", set(), None, None, ("foo", "bar", "1995")),
+])
+def test_parse_expected_value_and_order_free(q, genres, lo, hi, terms):
     p = parse(q)
-    words_ = q.split()
+    assert (set(p.genres), p.year_min, p.year_max, p.terms) == (genres, lo, hi, terms)
+    # shuffle whitespace-separated units, keeping "before 1980"-style bounds as one unit; the parse must not depend on order
+    units = re.findall(r"(?:before|after|since|until) \d{4}|\S+", q)
     rng = random.Random(7)
     for _ in range(10):
-        rng.shuffle(words_)
-        shuffled = parse(" ".join(words_))
-        # word order may break multi-word tokens ("before 1980"); only claim the genre set is stable when no bound words
-        if not any(w in ("before", "after", "since", "until") for w in words_) and "-" not in q.replace("sci-fi", ""):
-            assert shuffled.genres == p.genres and sorted(shuffled.terms) == sorted(p.terms)
+        rng.shuffle(units)
+        shuffled = parse(" ".join(units))
+        assert (shuffled.genres, shuffled.year_min, shuffled.year_max, sorted(shuffled.terms)) == (p.genres, lo, hi, sorted(terms)), units
 
 
 # ---- BM25: filters in the parsed query are respected --------------------------------------------------------------
@@ -324,3 +331,19 @@ def test_parse_multiple_bounds_take_the_tightest():
     assert parse("before 2000 before 1990").year_max == 1989
     p = parse("1990s since 1995")
     assert (p.year_min, p.year_max) == (1995, 1999)
+
+
+@pytest.mark.parametrize("seed", range(10))
+def test_dense_and_fused_results_respect_parsed_filters(seed):
+    movies, tags, rng = _catalogue(seed)
+    by_id = {m.item: m for m in movies}
+    bm25, dense, fused = _all_searchers(movies, tags)
+    for _ in range(25):
+        q = _rand_query(rng)
+        p = parse(q)
+        k = rng.choice([1, 5, 40, 500])
+        assert all(_passes(by_id[i], p) for i in dense.search(q, k)), ("dense", q)
+        # fused inherits BM25's documented unparsed retry when filter + words match nothing; otherwise it must stay in the filter
+        n_in = sum(_passes(m, p) and (not p.terms or bm25.scores(p.terms)[n] > 0) for n, m in enumerate(movies))
+        if n_in or not p.terms:
+            assert all(_passes(by_id[i], p) for i in fused.search(q, k)), ("fused", q)

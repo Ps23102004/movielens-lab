@@ -98,6 +98,5 @@ class DenseSearcher(BaseSearcher):
             log.warning("query embedding failed (%s)", e)
             return []
         order = np.argsort(-(self.matrix @ self._qcache[query]), kind="stable")
-        m = self._mask(p)[order]
-        order = np.concatenate([order[m], order[~m]])  # filtered matches first, then the rest by similarity
+        order = order[self._mask(p)[order]]  # hard filter, like BM25: fewer than `depth` results when few movies match
         return [int(i) for i in self.ids[order[:depth]]]
