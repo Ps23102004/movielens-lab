@@ -1,11 +1,13 @@
 # Unseen data: MovieLens 100K (1998, 943 users, 1,682 films)
-Nothing was tuned on this dataset: same code and hyperparameters as on ml-latest-small. Data from files.grouplens.org (not committed).
+Same code and hyperparameters as on ml-latest-small; no hyperparameter was tuned on this data. **Not fully held-out, though:** after looking at this data I made one code change, the `Children's` genre alias in `gkey` (see below), and the committed search numbers come from the code after that fix. Later fixes in this repo (title/article matching, filter handling, low-rating handling) were also made after these results were first seen, so treat the numbers as a sanity check on a second catalogue, not as a blind test. Data from files.grouplens.org (not committed).
 Reproduce: `curl -fsSLO https://files.grouplens.org/datasets/movielens/ml-100k.zip` into `data/`, unzip, then
 `python3 scripts/convert_ml100k.py data/ml-100k data/ml-100k-csv`,
 `python3 scripts/compare_recommenders.py --data data/ml-100k-csv` (full table: `docs/UNSEEN-ML100K-recommenders.txt`),
 `python3 scripts/eval_unseen_search.py data/ml-100k-csv` (output: `docs/UNSEEN-ML100K-search.txt`).
 
 ## Recommenders, recall@10 (single run, no confidence intervals)
+Users evaluated: 290 of 943 under global-time 80/20 (only users with relevant test ratings after the cutoff), 459 of 943 under leave-last-out (users with a relevant held-out item).
+
 | split | users | popularity | item-kNN | ALS implicit | hybrid | ALS explicit | genre profile |
 |---|---|---|---|---|---|---|---|
 | global-time 80/20 | 290 | 0.085 | 0.078 | 0.085 | 0.083 | 0.067 | 0.066 |

@@ -80,32 +80,38 @@ def parse(query: str, titles: frozenset[str] | None = None) -> Parsed:
     """`titles` (from title_keys) lets a multi-word query that spells a catalogue title exactly, or near-exactly (spacing,
     plurals, leading article), skip genre/synonym handling when that handling would otherwise rewrite it."""
     q = fold(query)
-    lo: list[int] = []
-    hi: list[int] = []
+    # decades and ranges are alternatives ("80s or 90s": union); before/after/since/until are constraints (intersection)
+    span_lo: list[int] = []
+    span_hi: list[int] = []
+    bound_lo: list[int] = []
+    bound_hi: list[int] = []
 
     def decade(m: re.Match, d4: bool) -> str:
         if not d4 and m.group(1) == "2":  # '20s' is 1920s or 2020s; guessing silently is worse than no filter (use 1920s)
             return " "
         d = int(m.group(1)) * 10 if d4 else (1900 + int(m.group(1)) * 10 if int(m.group(1)) >= 2 else 2000 + int(m.group(1)) * 10)
-        lo.append(d), hi.append(d + 9)
+        span_lo.append(d), span_hi.append(d + 9)
         return " "
 
     def rng(m: re.Match) -> str:
         a, b = sorted((int(m.group(1)), int(m.group(2))))
-        lo.append(a), hi.append(b)
+        span_lo.append(a), span_hi.append(b)
         return " "
 
     def bound(m: re.Match) -> str:
         y = int(m.group(2))
-        {"before": lambda: hi.append(y - 1), "until": lambda: hi.append(y),
-         "after": lambda: lo.append(y + 1), "since": lambda: lo.append(y)}[m.group(1)]()
+        {"before": lambda: bound_hi.append(y - 1), "until": lambda: bound_hi.append(y),
+         "after": lambda: bound_lo.append(y + 1), "since": lambda: bound_lo.append(y)}[m.group(1)]()
         return " "
 
     q = _RANGE.sub(rng, q)
     q = _BOUND.sub(bound, q)
     q = _DECADE4.sub(lambda m: decade(m, True), q)
     q = _DECADE2.sub(lambda m: decade(m, False), q)
-    year_min, year_max = (max(lo) if lo else None), (min(hi) if hi else None)
+    # ponytail: several decades widen to one hull ("50s or 90s" also admits the 60s-80s); Parsed holds a single interval
+    los = ([min(span_lo)] if span_lo else []) + bound_lo
+    his = ([max(span_hi)] if span_hi else []) + bound_hi
+    year_min, year_max = (max(los) if los else None), (min(his) if his else None)
     plain = tokenize(q)
     for pat, rep in PHRASES:
         q = re.sub(pat, rep, q)
@@ -134,6 +140,6 @@ def parse(query: str, titles: frozenset[str] | None = None) -> Parsed:
                 return Parsed(tuple(plain), frozenset(), year_min, year_max)
             if len(c) >= 2 and "".join(c) in titles:  # "war games" for "WarGames": the joined spelling is the only indexed token
                 return Parsed((*plain, "".join(c)), frozenset(), year_min, year_max)
-    if not (terms or genres or lo or hi):
+    if not (terms or genres or los or his):
         terms = weak
     return Parsed(tuple(terms), frozenset(genres), year_min, year_max)

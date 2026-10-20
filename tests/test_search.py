@@ -418,3 +418,24 @@ def test_title_found_with_or_without_leading_or_trailing_article(q, item):
 def test_article_variants_in_title_keys():
     keys = title_keys(["City of Lost Children, The (1995)", "The Kid Detective (2020)", "Amour, L' (2012)"])
     assert {"the city of lost children", "city of lost children", "the kid detective", "kid detective", "l amour", "amour"} <= keys
+
+
+# ---- several decades/years in one query union instead of inverting -------------------------------------------------
+@pytest.mark.parametrize("q,lo,hi", [
+    ("80s or 90s comedy", 1980, 1999), ("comedy 1980s 1990s", 1980, 1999), ("comedy 1990s 1980s", 1980, 1999),
+    ("comedy 1980s and 1990s", 1980, 1999), ("1985-1987 or 1990s comedy", 1985, 1999), ("comedy 1970s 1980s 1990s", 1970, 1999),
+    ("1990-1992 1994-1996 comedy", 1990, 1996),
+    ("comedy 1980s 1990s since 1985", 1985, 1999),  # bounds still narrow the union
+    ("comedy 1980s 1990s before 1995", 1980, 1994),
+    ("1990s since 1995", 1995, 1999),
+])
+def test_parse_several_decades_union(q, lo, hi):
+    p = parse(q)
+    assert (p.year_min, p.year_max) == (lo, hi) and p.year_min <= p.year_max
+
+
+def test_search_two_decades_returns_both():
+    movies = [Movie(1, "Alpha (1984)", 1984, ("Comedy",)), Movie(2, "Beta (1993)", 1993, ("Comedy",)), Movie(3, "Gamma (1975)", 1975, ("Comedy",)),
+              Movie(4, "Delta (1991)", 1991, ("Drama",))]
+    for q in ("80s or 90s comedy", "comedy 1980s 1990s"):
+        assert set(Bm25Searcher().index(movies, {}).search(q, 5)) == {1, 2}, q
