@@ -300,6 +300,7 @@ def test_title_with_bare_year_still_found_without_dropping_filters(titles):
     # "1999" is plain text; the whole query "mystery men 1999" is a title plus its year, so the genre reading is skipped
     assert titles.search("mystery men 1999", 1) == [4]
     assert titles.search("scary 1980s", 5) == []  # no residual words: a plain empty filter result stays empty
+    assert titles.search("scary movie before 1990", 5) == []  # the whole query is a title, but its year filter survives
 
 
 FILTER_FIRST = [Movie(1, "Batman (1989)", 1989, ("Action", "Crime")), Movie(2, "Batman & Robin (1997)", 1997, ("Action", "Adventure")),

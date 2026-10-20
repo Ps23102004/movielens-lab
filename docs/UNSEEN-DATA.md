@@ -8,7 +8,7 @@ Reproduce: `curl -fsSLO https://files.grouplens.org/datasets/movielens/ml-100k.z
 ## Recommenders, recall@10 (single run, no confidence intervals)
 | split | users | popularity | item-kNN | ALS implicit | hybrid | ALS explicit | genre profile |
 |---|---|---|---|---|---|---|---|
-| global-time 80/20 | 290 | 0.085 | 0.077 | 0.085 | 0.083 | 0.067 | 0.065 |
+| global-time 80/20 | 290 | 0.085 | 0.078 | 0.085 | 0.083 | 0.067 | 0.066 |
 | leave-last-out | 459 | 0.061 | 0.083 | 0.109 | 0.100 | 0.011 | 0.039 |
 
 Same pattern as on ml-latest-small: on the leakage-free global-time split nothing beats popularity; on leave-last-out (which lets other users' later ratings into training) the collaborative models do better. With 290-459 users and no intervals, treat differences under about 0.02 as noise.
