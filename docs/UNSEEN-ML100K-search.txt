@@ -1,15 +1,37 @@
-title self-retrieval hit@10: 1677/1682 = 0.9970
-first misses: ['Kids (1995)', 'City of Lost Children, The (1995)', 'War, The (1994)', 'Awfully Big Adventure, An (1995)', 'Show, The (1995)']
-'comedy 90s': 10 results, filter compliance 1.00
-'action 1980s': 10 results, filter compliance 1.00
-'horror': 10 results, filter compliance 1.00
-'children animation': 10 results, filter compliance 1.00
-'drama 1970s': 10 results, filter compliance 1.00
-'sci-fi 90s': 10 results, filter compliance 1.00
-'romance comedy': 10 results, filter compliance 1.00
-'documentary': 10 results, filter compliance 1.00
-'war 1960s': 3 results, filter compliance 1.00
-'western': 10 results, filter compliance 1.00
-'thriller 1990s': 10 results, filter compliance 1.00
-'musical': 10 results, filter compliance 1.00
-worst filter compliance: 1.00
+title self-retrieval hit@10: 1679/1682 = 0.9982
+misses: ['Kids (1995)', 'War, The (1994)', 'Show, The (1995)']
+
+filter compliance against hand-written expected filters (30 queries, k=10)
+query                          expected returned inside  score  short  hard
+comedy 90s                          416       10     10   1.00         
+action 1980s                         31       10     10   1.00         
+horror                               92       10     10   1.00         
+children animation                   33       10     10   1.00         
+drama 1970s                          17       10     10   1.00         
+sci-fi 90s                           69       10     10   1.00         
+romance comedy                       97       10     10   1.00         
+documentary                          50       10     10   1.00         
+war 1960s                             3        3      3   1.00         
+western                              27       10     10   1.00         
+thriller 1990s                      211       10     10   1.00         
+musical                              56       10     10   1.00         
+scary 1980s                          16       10     10   1.00         
+kids animated movies                 33       10     10   1.00         
+funny films before 1950              17       10     10   1.00         
+film noir 1990s                       8        8      8   1.00         
+crime after 1995                     52       10     10   1.00         
+romantic comedy since 1995           46       10     10   1.00         
+animated 1940s                        4        4      4   1.00         
+mystery until 1950                   10       10     10   1.00         
+batman 1950s                          0        0      0   1.00         hard
+zombie 1940s                          0        0      0   1.00         hard
+star 1960s                            0        0      0   1.00         hard
+western 2000s                         0        0      0   1.00         hard
+comedy 2010s                          0        0      0   1.00         hard
+sci-fi before 1950                    0        0      0   1.00         hard
+documentary 1930s                     0        0      0   1.00         hard
+horror 1930s                          1        1      1   1.00         hard
+batman 1990s                          3        3      3   1.00         hard
+alien 1980s                           1        1      1   1.00         hard
+
+mean compliance 1.000, worst 1.00, 30/30 queries at 1.00; hard queries mean 1.000; 0 queries returned fewer than min(k, matching films)
