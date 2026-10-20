@@ -135,7 +135,7 @@ def test_knn_similarity_symmetric_zero_diagonal(seed):
     assert np.all(np.abs(S) <= 1 + 1e-6) and np.all(np.isfinite(S))
     # ratings are positive, so cosine is non-negative; unrated items have all-zero rows
     assert np.all(S >= -1e-9)
-    assert np.all(S[knn.pop == 0] == 0) and np.all(S[:, knn.pop == 0] == 0)
+    assert np.all(S[knn.n_ratings == 0] == 0) and np.all(S[:, knn.n_ratings == 0] == 0)
 
 
 @pytest.mark.parametrize("seed", range(60))

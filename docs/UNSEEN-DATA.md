@@ -10,10 +10,10 @@ Users evaluated: 290 of 943 under global-time 80/20 (only users with relevant te
 
 | split | users | popularity | item-kNN | ALS implicit | hybrid | ALS explicit | genre profile |
 |---|---|---|---|---|---|---|---|
-| global-time 80/20 | 290 | 0.085 | 0.078 | 0.085 | 0.083 | 0.067 | 0.066 |
-| leave-last-out | 459 | 0.061 | 0.083 | 0.109 | 0.100 | 0.011 | 0.039 |
+| global-time 80/20 | 290 | 0.083 | 0.070 | 0.077 | 0.075 | 0.059 | 0.057 |
+| leave-last-out | 459 | 0.057 | 0.083 | 0.109 | 0.098 | 0.011 | 0.039 |
 
-Re-run after the low-rating fix (ratings below 3.5 are not a positive signal); recall moved by at most 0.001. Same pattern as on ml-latest-small: on the leakage-free global-time split nothing beats popularity; on leave-last-out (which lets other users' later ratings into training) the collaborative models do better. With 290-459 users and no intervals, treat differences under about 0.02 as noise.
+Re-run after the low-rating fix (ratings below 3.5 are not a positive signal) and after popularity was changed to count only ratings >= 3.5; recall values moved by up to 0.008 (item-kNN global-time 0.078 to 0.070, popularity leave-last-out 0.061 to 0.057). Same pattern as on ml-latest-small: on the leakage-free global-time split nothing beats popularity; on leave-last-out (which lets other users' later ratings into training) the collaborative models do better. With 290-459 users and no intervals, treat differences under about 0.02 as noise.
 
 ## Search on an unseen catalogue
 - **Title self-retrieval** (title without year and without ", The" as the query): hit@10 1679/1682 = 0.998 after the fixes in this branch. The three misses ("Kids", "War, The", "Show, The") are one-word titles that are also genre or stop words; a bare "war" is treated as a genre request on purpose. The earlier run on the same data had five misses (1677/1682): those three plus two multi-word titles, "City of Lost Children, The" and "Awfully Big Adventure, An". Those two were not short titles: their words "children" and "adventure" were read as genre filters because the title was only recognised with its article typed. Title matching now ignores a leading or trailing article, which recovered both.
