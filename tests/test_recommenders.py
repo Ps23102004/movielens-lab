@@ -5,8 +5,9 @@ from mlab.contracts import Movie, Rating
 from mlab.recommenders import ALS, GenreProfile, Hybrid, ItemKNN
 from tests.tiny_loader import load_tiny
 
-# Hand-counted ratings per item in the tiny fixture: 1:6 2:5 4:4 7:4 5:3 6:3 8:3 3:2; ties break by item id.
-POP_ORDER = [1, 2, 4, 7, 5, 6, 8, 3]
+# Hand-counted ratings >= 3.5 per item in the tiny fixture: 2:3 1:2 4:2 3:1 6:1 7:1 8:1 5:0 (item 1 has 6 ratings, but 4 are low);
+# ties break by item id.
+POP_ORDER = [2, 1, 4, 3, 6, 7, 8, 5]
 ALL = [ItemKNN, lambda: ALS(implicit=False, factors=4), lambda: ALS(implicit=True, factors=4), GenreProfile, Hybrid]
 
 
@@ -40,7 +41,7 @@ def test_deterministic_with_seed(make, data):
 def test_cold_start_user_gets_popularity(make, data):
     rec = fitted(make, *data)
     assert rec.recommend(999, 8, set()) == POP_ORDER
-    assert rec.recommend(999, 3, {1}) == [2, 4, 7]
+    assert rec.recommend(999, 3, {1}) == [2, 4, 3]
 
 
 @pytest.mark.parametrize("make", ALL)
@@ -198,3 +199,20 @@ def test_all_equal_ratings_are_plus_one_when_high_and_minus_one_when_low():
     assert [w[rec.iidx[i]] for i in (1, 2, 3)] == [-1.0, -1.0, -1.0]  # 1 star, no contrast: a dislike, not "no signal" and not a like
     fan = rec.W[rec.uidx[25]].toarray().ravel()  # six comedy raters who gave 4.0 everywhere
     assert [fan[rec.iidx[i]] for i in range(6, 11)] == [1.0] * 5
+
+
+def test_popularity_counts_only_positive_ratings_everywhere():
+    """Item 1: five 1-star ratings; item 2: two 5-star ratings. Learned recommenders (cold-start fallback) and the baseline agree."""
+    from mlab.baselines import PopularityRecommender
+    movies = [Movie(1, "Hated (2000)", 2000, ("Drama",)), Movie(2, "Liked (2000)", 2000, ("Drama",)), Movie(3, "Unseen (2000)", 2000, ("Drama",))]
+    ratings = [Rating(u, 1, 1.0, u) for u in range(1, 6)] + [Rating(u, 2, 5.0, 10 + u) for u in (1, 2)]
+    assert PopularityRecommender().fit(ratings, movies).recommend(99, 3, set())[:2] == [2, 1]  # hated item still listed, last
+    assert ItemKNN().fit(ratings, movies).recommend(99, 3, set())[0] == 2
+    assert GenreProfile().fit(ratings, movies).recommend(99, 3, set())[0] == 2
+
+
+def test_items_rated_only_low_are_still_ranked_not_dropped():
+    from mlab.baselines import PopularityRecommender
+    movies = [Movie(i, f"M{i} (2000)", 2000, ("Drama",)) for i in (1, 2)]
+    ratings = [Rating(1, 1, 5.0, 1), Rating(1, 2, 1.0, 2)]
+    assert PopularityRecommender().fit(ratings, movies).recommend(9, 5, set()) == [1, 2]

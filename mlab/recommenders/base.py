@@ -29,7 +29,9 @@ class BaseRecommender:
         vals = [r.value for r in latest.values()]
         shape = (len(self.uidx), len(self.items))
         self.R = sparse.csr_matrix((vals, (rows, cols)), shape=shape, dtype=np.float64)
-        self.pop = np.asarray((self.R != 0).sum(axis=0)).ravel().astype(np.float64)  # ratings per item
+        self.n_ratings = np.asarray((self.R != 0).sum(axis=0)).ravel().astype(np.float64)  # every rating, whatever its value
+        # popularity = positive ratings (>= POSITIVE): a film rated 1 star by 200 people is not a popular recommendation
+        self.pop = np.asarray((self.R >= POSITIVE).sum(axis=0)).ravel().astype(np.float64)
         self.W = self._preference_weights()
         self._fit()
         return self
@@ -58,7 +60,7 @@ class BaseRecommender:
         return None
 
     def _mask_unrated(self, s: np.ndarray) -> np.ndarray:
-        s[self.pop == 0] = -np.inf  # collaborative signals say nothing about items nobody rated
+        s[self.n_ratings == 0] = -np.inf  # collaborative signals say nothing about items nobody rated
         return s
 
     def ranking(self, user: int, exclude: set[int]) -> np.ndarray:

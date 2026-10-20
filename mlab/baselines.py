@@ -3,14 +3,16 @@ import random
 from collections import Counter
 
 from mlab.contracts import Movie, Rating
+from mlab.recommenders.base import POSITIVE
 
 
 class PopularityRecommender:
     name = "popularity"
 
     def fit(self, train, movies):
-        c = Counter(r.item for r in train)
-        self._order = sorted(c, key=lambda i: (-c[i], i))  # ties: lower item id first
+        c = Counter(r.item for r in train if r.value >= POSITIVE)  # same "liked" threshold as the learned recommenders
+        seen = {r.item for r in train}  # items rated only low stay in the list (last) so recommend() can still fill k
+        self._order = sorted(seen, key=lambda i: (-c[i], i))  # ties: lower item id first
         return self
 
     def recommend(self, user, k, exclude):

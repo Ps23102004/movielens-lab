@@ -36,22 +36,22 @@ Weighted reciprocal-rank fusion of component rankings: `score(i) = sum_c w_c / (
 Chosen a priori from common defaults. **They are not tuned on MovieLens**; tuning needs a validation split separate from the test split.
 
 ## One run on real data (MovieLens ml-latest-small, not Amazon/Prime)
-Command: `python3 scripts/compare_recommenders.py` (after `sh scripts/get_data.sh`), Python 3.14.8, about 50 s wall time. Re-run after the low-rating fix; the recall values did not change at four decimals, only coverage/novelty moved in the last digits. Output, verbatim
+Command: `python3 scripts/compare_recommenders.py` (after `sh scripts/get_data.sh`), Python 3.14.8, about 50 s wall time. Re-run after two changes: ratings below 3.5 are no longer a positive signal, and popularity (the baseline and every model's tie-break/cold-start order) now counts only ratings >= 3.5. Versus the earlier run, popularity moved (leave-last-out recall 0.0634 to 0.0551), the genre profile moved (0.0083 to 0.0110), the other rows changed only in the last digits of coverage/novelty. Output, verbatim
 (columns beyond recall@10 omitted here; split definitions and the leave-last-out caveats are in `RESULTS-baselines.md`):
 
     global-time (80/20), 116 users evaluated      leave-last-out, 363 users evaluated
     model          recall@10  coverage  novelty    recall@10  coverage  novelty
     random            0.0009    0.1114   7.5737       0.0000    0.3091   7.4674
-    popularity        0.0611    0.0069   1.2951       0.0634    0.0098   1.4121
+    popularity        0.0617    0.0076   1.3091       0.0551    0.0100   1.4386
     item-knn          0.0629    0.0209   1.6429       0.0992    0.0700   2.5406
     als-explicit      0.0551    0.0210   2.4677       0.0083    0.1089   6.4553
     als-implicit      0.0593    0.0216   1.6411       0.0882    0.0714   2.5660
-    genre-profile     0.0577    0.0260   2.2341       0.0083    0.1695   5.2461
-    hybrid-rrf        0.0605    0.0219   1.6471       0.1240    0.0713   2.5585
+    genre-profile     0.0577    0.0260   2.2454       0.0110    0.1695   5.3067
+    hybrid-rrf        0.0605    0.0219   1.6471       0.1240    0.0713   2.5593
 
 How to read it (and what not to read into it):
-- **Explicit ALS and the genre profile score near random under leave-last-out** (recall 0.0083 = 3 of 363 users, versus 0.0000 for random and
-  0.0634 for popularity). Their coverage (0.11, 0.17) and novelty (6.46, 5.24, close to random's 7.47) say they mostly recommend obscure items,
+- **Explicit ALS and the genre profile score near random under leave-last-out** (recall 0.0083 = 3 of 363 users for explicit ALS and 0.0110 = 4 of 363 for the genre profile, versus 0.0000 for random and
+  0.0551 for popularity). Their coverage (0.11, 0.17) and novelty (6.46, 5.31, close to random's 7.47) say they mostly recommend obscure items,
   which is consistent with the explanation that predicted-rating and genre-cosine scores favour rarely rated films with few, high ratings or a niche genre mix, while
   the held-out items are mostly ones other people also rated. I have not run an ablation, so that explanation is a hypothesis, not a finding.
   Under the global-time split the same models land close to popularity (0.055, 0.058), so the gap depends on the protocol.
