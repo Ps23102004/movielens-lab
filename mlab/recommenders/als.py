@@ -1,6 +1,6 @@
 import numpy as np
 
-from .base import BaseRecommender
+from .base import POSITIVE, BaseRecommender
 
 
 class ALS(BaseRecommender):
@@ -9,7 +9,7 @@ class ALS(BaseRecommender):
     implicit: Hu-Koren-Volinsky; preference 1 for every rating >= min_rating, confidence 1 + alpha, rank by p.q."""
 
     def __init__(self, implicit: bool = False, factors: int = 32, reg: float = 0.1, iters: int = 15,
-                 alpha: float = 20.0, min_rating: float = 0.0, seed: int = 0):
+                 alpha: float = 20.0, min_rating: float = POSITIVE, seed: int = 0):
         self.implicit, self.factors, self.iters, self.alpha, self.min_rating, self.seed = (
             implicit, factors, iters, alpha, min_rating, seed)
         self.reg = reg

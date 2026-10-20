@@ -144,3 +144,57 @@ def test_knn_scores_without_upcasting_similarity_matrix(data):
         want = rec._mask_unrated(exact @ rec.W[row].toarray().ravel())
         assert got.dtype == np.float64 and np.allclose(got, want, atol=1e-5, equal_nan=True)
     assert seen and set(seen) == {np.dtype(np.float32)}
+
+
+# ---- low ratings are not a positive signal ----------------------------------------------------------------------------
+def _dislike_scenario():
+    """Fans like every horror film and every comedy; the target user gave three horror films 1 star and nothing else.
+    Comedies are the popular ones, so a model that learns nothing from the target falls back to comedies."""
+    movies = [Movie(i, f"Horror {i} (1990)", 1990, ("Horror",)) for i in range(1, 6)]
+    movies += [Movie(i, f"Comedy {i} (1990)", 1990, ("Comedy",)) for i in range(6, 11)]
+    ratings, ts = [], 0
+    for u in range(10, 18):  # horror fans, who also rate comedies
+        for i in range(1, 11):
+            ts += 1
+            ratings.append(Rating(u, i, 5.0 if i <= 5 else 4.0, ts))
+    for u in range(20, 26):  # extra comedy raters make comedies more popular than horror
+        for i in range(6, 11):
+            ts += 1
+            ratings.append(Rating(u, i, 4.0, ts))
+    for i in (1, 2, 3):
+        ts += 1
+        ratings.append(Rating(99, i, 1.0, ts))
+    return ratings, movies
+
+
+@pytest.mark.parametrize("make", [ItemKNN, lambda: ALS(implicit=False, factors=4), lambda: ALS(implicit=True, factors=4), GenreProfile,
+                                  Hybrid], ids=["item-knn", "als-explicit", "als-implicit", "genre-profile", "hybrid"])
+def test_one_star_ratings_do_not_pull_in_the_same_genre(make):
+    ratings, movies = _dislike_scenario()
+    top = make().fit(ratings, movies).recommend(99, 3, {1, 2, 3})
+    assert top and not set(top) & {4, 5}, top  # the unseen horror films must not lead; comedies do
+
+
+@pytest.mark.parametrize("make", [ItemKNN, GenreProfile], ids=["item-knn", "genre-profile"])
+def test_four_star_ratings_still_pull_in_the_same_genre(make):
+    ratings, movies = _dislike_scenario()
+    ratings = [Rating(r.user, r.item, 4.5, r.ts) if r.user == 99 else r for r in ratings]
+    assert set(make().fit(ratings, movies).recommend(99, 2, {1, 2, 3})) == {4, 5}  # control: the same user liking them flips it
+
+
+def test_mixed_user_low_rating_above_own_mean_is_not_positive():
+    ratings, movies = _dislike_scenario()
+    ratings = [r for r in ratings if r.user != 99] + [Rating(99, 1, 1.0, 900), Rating(99, 2, 1.0, 901), Rating(99, 3, 2.0, 902)]
+    rec = ItemKNN().fit(ratings, movies)
+    row = rec.uidx[99]
+    w = rec.W[row].toarray().ravel()
+    assert (w[[rec.iidx[1], rec.iidx[2], rec.iidx[3]]] <= 0).all()  # 2 stars is above the mean of 1.33 but still not "liked"
+
+
+def test_all_equal_ratings_are_plus_one_when_high_and_minus_one_when_low():
+    ratings, movies = _dislike_scenario()
+    rec = ItemKNN().fit(ratings, movies)
+    w = rec.W[rec.uidx[99]].toarray().ravel()
+    assert [w[rec.iidx[i]] for i in (1, 2, 3)] == [-1.0, -1.0, -1.0]  # 1 star, no contrast: a dislike, not "no signal" and not a like
+    fan = rec.W[rec.uidx[25]].toarray().ravel()  # six comedy raters who gave 4.0 everywhere
+    assert [fan[rec.iidx[i]] for i in range(6, 11)] == [1.0] * 5

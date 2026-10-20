@@ -218,3 +218,24 @@ def test_eval_search_headline_excludes_title_kind_but_keeps_per_kind(capsys):
     cols = row.split()
     assert cols[1:5] == ["0.000", "0.000", "0.500", "0.500"]  # headline = filter only; (all) keeps the title hit
     assert "1.00/1.00" in cols and "0.00/0.00" in cols  # per-kind table keeps both kinds
+
+
+def test_unseen_search_measure_can_fail():
+    us = _load_script("eval_unseen_search")
+    movies = [Movie(1, "Batman (1989)", 1989, ("Action",)), Movie(2, "Gigi (1958)", 1958, ("Musical",)),
+              Movie(3, "Oklahoma! (1955)", 1955, ("Musical",))]
+
+    class Fixed:
+        def __init__(self, out):
+            self.out = out
+
+        def search(self, q, k, user=None):
+            return self.out
+
+    hard = ("batman 1950s", [], 1950, 1959, "batman", True)  # no such film: the right answer is zero results
+    assert us.score_query(Fixed([]), movies, hard) == (0, 0, 0, 1.0)  # zero results are right when nothing matches
+    assert us.score_query(Fixed([1]), movies, hard)[3] == 0.0  # a filter-dropping answer fails
+    musical = ("musical 1950s", ["Musical"], 1950, 1959, None, False)
+    assert us.score_query(Fixed([]), movies, musical) == (2, 0, 0, 0.0)  # zero results when matches exist score 0, not 1.0
+    assert us.score_query(Fixed([2, 1]), movies, musical)[3] == 0.5
+    assert us.score_query(Fixed([2, 3]), movies, musical)[3] == 1.0

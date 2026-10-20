@@ -7,6 +7,9 @@ from scipy import sparse
 from mlab.contracts import Movie, Rating
 
 
+POSITIVE = 3.5  # ratings below this are never a positive signal, however the user's own mean compares
+
+
 class BaseRecommender:
     name = "base"
 
@@ -32,15 +35,19 @@ class BaseRecommender:
         return self
 
     def _preference_weights(self) -> sparse.csr_matrix:
-        """Per-user taste signal: rating minus the user's mean. A user whose ratings are all equal (incl. a single
-        rating) has no contrast, so every item they rated counts as +1 (liked)."""
+        """Per-user taste signal: rating minus the user's mean, but a rating below POSITIVE (3.5) can never be positive.
+        A user whose ratings are all equal (incl. a single rating) has no contrast, so they count +1 if the rating is
+        >= POSITIVE and -1 otherwise (three 1-star horror films are a dislike, not a taste for horror)."""
         W = self.R.copy()
         for u in range(W.shape[0]):
             a, b = W.indptr[u], W.indptr[u + 1]
             if b == a:
                 continue
-            d = W.data[a:b] - W.data[a:b].mean()
-            W.data[a:b] = d if np.any(d != 0) else 1.0
+            r = W.data[a:b].copy()
+            d = r - r.mean()
+            if not np.any(d != 0):
+                d = np.where(r >= POSITIVE, 1.0, -1.0)
+            W.data[a:b] = np.where(r < POSITIVE, np.minimum(d, 0.0), d)
         return W
 
     def _fit(self) -> None:
