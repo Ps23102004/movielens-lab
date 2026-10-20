@@ -44,10 +44,11 @@ class BaseSearcher:
 
     def _mask(self, p: Parsed) -> np.ndarray:
         m = np.ones(len(self.movies), dtype=bool)
-        if p.year_min is not None:
-            m &= self.years >= p.year_min
-        if p.year_max is not None:
-            m &= (self.years <= p.year_max) & (self.years >= 0)
+        if p.years:
+            ok = np.zeros(len(self.movies), dtype=bool)
+            for lo, hi in p.years:  # union of intervals; year-less movies (-1) never pass because lo >= 0
+                ok |= (self.years >= lo) & (self.years <= hi)
+            m &= ok
         if p.genres:
             m &= np.array([p.genres <= g for g in self.gkeys], dtype=bool)
         return m

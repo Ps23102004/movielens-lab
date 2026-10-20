@@ -8,6 +8,7 @@ import urllib.error
 import numpy as np
 import pytest
 
+from mlab.contracts import Movie
 from mlab.search import Bm25Searcher, DenseSearcher, EmbedUnavailable, HybridSearcher, OllamaEmbedder, parse
 from mlab.search.query import GENRE_WORDS
 from mlab.search.text import gkey, tokenize
@@ -80,9 +81,7 @@ def _catalogue(seed, n=150):
 
 
 def _passes(m, p):
-    if p.year_min is not None and not (m.year is not None and m.year >= p.year_min):
-        return False
-    if p.year_max is not None and not (m.year is not None and m.year <= p.year_max):
+    if p.years and not (m.year is not None and any(lo <= m.year <= hi for lo, hi in p.years)):
         return False
     return p.genres <= {gkey(g) for g in m.genres}
 
@@ -337,3 +336,67 @@ def test_dense_and_fused_results_respect_parsed_filters(seed):
         k = rng.choice([1, 5, 40, 500])
         assert all(_passes(by_id[i], p) for i in dense.search(q, k)), ("dense", q)
         assert all(_passes(by_id[i], p) for i in fused.search(q, k)), ("fused", q)
+
+
+# ---- parser and filters checked against HAND-WRITTEN expectations (not against parse() itself) -------------------------------
+# (query, genre keys, year intervals, ...) written by hand; () = no year filter; lo > hi = matches nothing
+INDEPENDENT = [
+    ("comedy before 1950s", {"comedy"}, ((0, 1949),)),
+    ("comedy before the 90s", {"comedy"}, ((0, 1989),)),
+    ("comedy before the 1990s", {"comedy"}, ((0, 1989),)),
+    ("drama after the 80s", {"drama"}, ((1990, 9999),)),
+    ("drama after the 1980s", {"drama"}, ((1990, 9999),)),
+    ("horror since the 70s", {"horror"}, ((1970, 9999),)),
+    ("war until the 60s", {"war"}, ((0, 1969),)),
+    ("war by 1950", {"war"}, ((0, 1950),)),
+    ("action by the 90s", {"action"}, ((0, 1999),)),
+    ("comedy 1990-2000s", {"comedy"}, ((1990, 2009),)),
+    ("comedy 80s-90s", {"comedy"}, ((1980, 1999),)),
+    ("comedy 50s or 90s", {"comedy"}, ((1950, 1959), (1990, 1999))),
+    ("drama 1990-1992 2000-2005", {"drama"}, ((1990, 1992), (2000, 2005))),
+    ("comedy 1990-1992 1994-1996", {"comedy"}, ((1990, 1992), (1994, 1996))),
+    ("between 1990 and 1995 thriller", {"thriller"}, ((1990, 1995),)),
+    ("between the 80s and the 90s comedy", {"comedy"}, ((1980, 1999),)),
+    ("comedy 20s", {"comedy"}, ()),
+    ("comedy before the 20s", {"comedy"}, ()),
+    ("scary 1980s 2000s", {"horror"}, ((1980, 1989), (2000, 2009))),
+    ("sci-fi 90s since 1995", {"scifi"}, ((1995, 1999),)),
+    ("romance 1970s 1990s before 1995", {"romance"}, ((1970, 1979), (1990, 1994))),
+    ("western '60s", {"western"}, ((1960, 1969),)),
+    ("comedy after 1990", {"comedy"}, ((1991, 9999),)),
+    ("comedy 00s", {"comedy"}, ((2000, 2009),)),
+    ("comedy before 1950 after 1990", {"comedy"}, ((1991, 1949),)),
+]
+
+
+@pytest.mark.parametrize("q,genres,years", INDEPENDENT, ids=[x[0] for x in INDEPENDENT])
+def test_parse_matches_hand_written_expectation(q, genres, years):
+    p = parse(q)
+    assert (set(p.genres), p.years) == (genres, years)
+    assert p.terms == ()  # no stray "before", "the", "s" or "2000s" left behind as search words
+
+
+_KEYS = {"comedy": "Comedy", "drama": "Drama", "horror": "Horror", "war": "War", "action": "Action", "thriller": "Thriller",
+         "romance": "Romance", "western": "Western", "scifi": "Sci-Fi"}
+
+
+def _grid():
+    return [Movie(1 + n, f"Film {n} ({y})", y, (g,)) for n, (y, g) in
+            enumerate((y, g) for y in range(1900, 2019) for g in _KEYS.values())]
+
+
+@pytest.mark.parametrize("q,genres,years", INDEPENDENT, ids=[x[0] for x in INDEPENDENT])
+def test_search_returns_exactly_the_hand_written_filter(q, genres, years):
+    movies = _grid()
+
+    class Fake:
+        model = "fake"
+
+        def embed(self, texts):
+            return np.ones((len(texts), 4), dtype=np.float32) / 2
+
+    want = {m.item for m in movies if {_KEYS[g] for g in genres} <= set(m.genres)
+            and (not years or any(lo <= m.year <= hi for lo, hi in years))}
+    for s in (Bm25Searcher().index(movies, {}), DenseSearcher(Fake()).index(movies, {})):
+        assert set(s.search(q, 10_000)) == want, (s.name, q)
+    assert bool(want) == (q != "comedy before 1950 after 1990")  # only the contradictory query is empty; the rest select something

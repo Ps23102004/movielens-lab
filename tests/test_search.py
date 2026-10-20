@@ -420,18 +420,27 @@ def test_article_variants_in_title_keys():
     assert {"the city of lost children", "city of lost children", "the kid detective", "kid detective", "l amour", "amour"} <= keys
 
 
-# ---- several decades/years in one query union instead of inverting -------------------------------------------------
-@pytest.mark.parametrize("q,lo,hi", [
-    ("80s or 90s comedy", 1980, 1999), ("comedy 1980s 1990s", 1980, 1999), ("comedy 1990s 1980s", 1980, 1999),
-    ("comedy 1980s and 1990s", 1980, 1999), ("1985-1987 or 1990s comedy", 1985, 1999), ("comedy 1970s 1980s 1990s", 1970, 1999),
-    ("1990-1992 1994-1996 comedy", 1990, 1996),
-    ("comedy 1980s 1990s since 1985", 1985, 1999),  # bounds still narrow the union
-    ("comedy 1980s 1990s before 1995", 1980, 1994),
-    ("1990s since 1995", 1995, 1999),
+# ---- several decades/years in one query are a real union of intervals ------------------------------------------------
+@pytest.mark.parametrize("q,years", [
+    ("80s or 90s comedy", ((1980, 1999),)), ("comedy 1980s 1990s", ((1980, 1999),)), ("comedy 1990s 1980s", ((1980, 1999),)),
+    ("comedy 1980s and 1990s", ((1980, 1999),)), ("1985-1987 or 1990s comedy", ((1985, 1987), (1990, 1999))),
+    ("comedy 1970s 1980s 1990s", ((1970, 1999),)),
+    ("1990-1992 1994-1996 comedy", ((1990, 1992), (1994, 1996))),  # 1993 is NOT in the union
+    ("50s or 90s comedy", ((1950, 1959), (1990, 1999))),  # the 60s-80s are NOT in the union
+    ("comedy 1980s 1990s since 1985", ((1985, 1999),)),  # bounds narrow every interval
+    ("comedy 1980s 1990s before 1995", ((1980, 1994),)),
+    ("comedy 1950s 1990s since 1995", ((1995, 1999),)),
+    ("1990s since 1995", ((1995, 1999),)),
 ])
-def test_parse_several_decades_union(q, lo, hi):
-    p = parse(q)
-    assert (p.year_min, p.year_max) == (lo, hi) and p.year_min <= p.year_max
+def test_parse_several_decades_union(q, years):
+    assert parse(q).years == years
+
+
+def test_non_contiguous_decades_are_not_a_hull():
+    movies = [Movie(i, f"Film {y} ({y})", y, ("Comedy",)) for i, y in enumerate((1955, 1975, 1993, 1995, 2003), 1)]
+    s = Bm25Searcher().index(movies, {})
+    assert {movies[i - 1].year for i in s.search("comedy 50s or 90s", 10)} == {1955, 1993, 1995}  # not 1975
+    assert {movies[i - 1].year for i in s.search("comedy 1990-1992 1994-1996", 10)} == {1995}  # not 1993
 
 
 def test_search_two_decades_returns_both():
