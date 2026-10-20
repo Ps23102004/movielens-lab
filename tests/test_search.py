@@ -350,3 +350,16 @@ def test_dense_survives_incomplete_read_at_index_time(tiny, monkeypatch):
     monkeypatch.setattr("urllib.request.urlopen", incomplete)
     d = DenseSearcher(OllamaEmbedder()).index(*tiny)
     assert not d.available and d.search("alien", 3) == []
+
+
+# ---- dense and fused honour the parsed year/genre filters like BM25 -------------------------------------------------
+FILTER_CATALOGUE = [Movie(1, "Ghost House (1990)", 1990, ("Horror",)), Movie(2, "Ghost Laughs (1991)", 1991, ("Comedy",)),
+                    Movie(3, "Ghost Tale (1975)", 1975, ("Horror",))]
+
+
+@pytest.mark.parametrize("q,want", [("ghost horror", {1, 3}), ("ghost comedy", {2}), ("ghost since 1990", {1, 2}),
+                                    ("ghost horror since 1980", {1}), ("horror before 1970", set())])
+def test_dense_and_fused_return_fewer_than_k_rather_than_break_the_filter(q, want):
+    for s in (Bm25Searcher(), DenseSearcher(FakeEmbedder()), HybridSearcher(FakeEmbedder())):
+        out = s.index(FILTER_CATALOGUE, {}).search(q, 3)
+        assert set(out) == want and len(out) == len(want), (s.name, q, out)

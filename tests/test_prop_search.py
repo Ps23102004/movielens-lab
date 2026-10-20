@@ -324,3 +324,19 @@ def test_parse_multiple_bounds_take_the_tightest():
     assert parse("before 2000 before 1990").year_max == 1989
     p = parse("1990s since 1995")
     assert (p.year_min, p.year_max) == (1995, 1999)
+
+
+@pytest.mark.parametrize("seed", range(10))
+def test_dense_and_fused_results_respect_parsed_filters(seed):
+    movies, tags, rng = _catalogue(seed)
+    by_id = {m.item: m for m in movies}
+    bm25, dense, fused = _all_searchers(movies, tags)
+    for _ in range(25):
+        q = _rand_query(rng)
+        p = parse(q)
+        k = rng.choice([1, 5, 40, 500])
+        assert all(_passes(by_id[i], p) for i in dense.search(q, k)), ("dense", q)
+        # fused inherits BM25's documented unparsed retry when filter + words match nothing; otherwise it must stay in the filter
+        n_in = sum(_passes(m, p) and (not p.terms or bm25.scores(p.terms)[n] > 0) for n, m in enumerate(movies))
+        if n_in or not p.terms:
+            assert all(_passes(by_id[i], p) for i in fused.search(q, k)), ("fused", q)
