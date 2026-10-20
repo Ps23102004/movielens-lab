@@ -120,3 +120,27 @@ def test_duplicate_rating_keeps_latest(data):
 
 def test_knn_zero_shrink_has_no_nan(data):
     assert not np.isnan(ItemKNN(shrink=0.0).fit(*data).S).any()
+
+
+def test_hybrid_default_als_matches_compare_script_config():
+    als = [r for r, _ in Hybrid().components if isinstance(r, ALS)]
+    assert len(als) == 1 and als[0].implicit and als[0].min_rating == 4.0
+
+
+def test_knn_scores_without_upcasting_similarity_matrix(data):
+    rec = ItemKNN().fit(*data)
+    seen = []
+
+    class Spy(np.ndarray):  # records the dtype S is multiplied with
+        def __matmul__(self, other):
+            seen.append(other.dtype)
+            return super().__matmul__(other)
+
+    exact = rec.S.astype(np.float64)
+    rec.S = rec.S.view(Spy)
+    for user in range(1, 7):
+        row = rec.users.index(user)
+        got = rec._scores(row)
+        want = rec._mask_unrated(exact @ rec.W[row].toarray().ravel())
+        assert got.dtype == np.float64 and np.allclose(got, want, atol=1e-5, equal_nan=True)
+    assert seen and set(seen) == {np.dtype(np.float32)}

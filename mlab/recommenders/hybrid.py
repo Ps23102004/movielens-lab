@@ -12,7 +12,8 @@ class Hybrid(BaseRecommender):
     name = "hybrid-rrf"
 
     def __init__(self, components=None, rrf_k: int = 60):
-        self.components = components or [(ItemKNN(), 1.0), (ALS(implicit=True), 1.0), (GenreProfile(), 0.5)]
+        # implicit ALS counts only ratings >= 4.0 as interactions, the same configuration scripts/compare_recommenders.py reports
+        self.components = components or [(ItemKNN(), 1.0), (ALS(implicit=True, min_rating=4.0), 1.0), (GenreProfile(), 0.5)]
         self.rrf_k = rrf_k
 
     def _fit(self) -> None:

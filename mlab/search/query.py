@@ -2,7 +2,7 @@
 import re
 from dataclasses import dataclass
 
-from mlab.search.text import fold, stem, words
+from mlab.search.text import fold, stem, tokenize, words
 
 # word (after folding) -> genre keys it implies; all genres in a query must match (animated family = Animation AND Children)
 GENRE_WORDS: dict[str, tuple[str, ...]] = {
@@ -31,12 +31,33 @@ EXPAND: dict[str, tuple[str, ...]] = {
     "cult": ("cult", "classic"),
 }
 STOP = set("a an the of and or in on at for from with about some any me my to is are movie movies film films "
-           "good best great old new show watch find early mid late like that which".split())
+           "show watch find early mid late that which".split())
+# quality words are noise next to a genre or year ("best horror 1980s") but are the whole query in "the good", "new", "like"
+WEAK = {"good", "best", "great", "old", "new", "like"}
 
 _DECADE4 = re.compile(r"(?<!\w)(1[89]\d|20[0-2])0'?s(?!\w)")
 _DECADE2 = re.compile(r"(?<!\w)'?(\d)0'?s(?!\w)")
 _RANGE = re.compile(r"(?<!\d)(1[89]\d\d|20[0-2]\d)\s*(?:-|to)\s*(1[89]\d\d|20[0-2]\d)(?!\d)")
 _BOUND = re.compile(r"\b(before|until|after|since)\s+(1[89]\d\d|20[0-2]\d)\b")
+_YEAR_END = re.compile(r"\s*\(\d{4}\)\s*$")
+_AKA = re.compile(r"\(a\.k\.a\.\s*([^)]*)\)")
+_PAREN = re.compile(r"\([^)]*\)")
+_ARTICLE = re.compile(r"^(.*), (the|a|an|les|le|la|el|il|das|der|die|l')$")
+
+
+def title_keys(titles) -> frozenset[str]:
+    """Normalised spellings of catalogue titles ('Kid, The (1921)' -> 'the kid' and 'thekid'; a.k.a. names and parenthetical
+    translations are indexed too) so parse() can tell that 'war games' or 'scary movie' is a title, not a genre request."""
+    keys: set[str] = set()
+    for t in titles:
+        t = _YEAR_END.sub("", t)
+        for n in [_AKA.sub("", t), *_AKA.findall(t)]:
+            for name in {n, _PAREN.sub("", n)}:
+                m = _ARTICLE.match(fold(name.strip()))
+                toks = tokenize(f"{m.group(2)} {m.group(1)}" if m else name)
+                if toks:
+                    keys.update((" ".join(toks), "".join(toks)))
+    return frozenset(keys)
 
 
 @dataclass(frozen=True)
@@ -51,12 +72,16 @@ class Parsed:
         return not (self.terms or self.genres or self.year_min is not None or self.year_max is not None)
 
 
-def parse(query: str) -> Parsed:
+def parse(query: str, titles: frozenset[str] | None = None) -> Parsed:
+    """`titles` (from title_keys) lets a multi-word query that spells a catalogue title exactly, or near-exactly (spacing,
+    plurals, leading article), skip genre/synonym handling when that handling would otherwise rewrite it."""
     q = fold(query)
     lo: list[int] = []
     hi: list[int] = []
 
     def decade(m: re.Match, d4: bool) -> str:
+        if not d4 and m.group(1) == "2":  # '20s' is 1920s or 2020s; guessing silently is worse than no filter (use 1920s)
+            return " "
         d = int(m.group(1)) * 10 if d4 else (1900 + int(m.group(1)) * 10 if int(m.group(1)) >= 2 else 2000 + int(m.group(1)) * 10)
         lo.append(d), hi.append(d + 9)
         return " "
@@ -76,15 +101,27 @@ def parse(query: str) -> Parsed:
     q = _BOUND.sub(bound, q)
     q = _DECADE4.sub(lambda m: decade(m, True), q)
     q = _DECADE2.sub(lambda m: decade(m, False), q)
+    year_min, year_max = (max(lo) if lo else None), (min(hi) if hi else None)
+    plain = tokenize(q)
     for pat, rep in PHRASES:
         q = re.sub(pat, rep, q)
     genres: set[str] = set()
     terms: list[str] = []
+    weak: list[str] = []
     for w in words(q):
         if w in GENRE_WORDS:
             genres.update(GENRE_WORDS[w])
         elif w in EXPAND:
             terms.extend(stem(t) for t in EXPAND[w])
+        elif w in WEAK:
+            weak.append(stem(w))
         elif w not in STOP:
             terms.append(stem(w))
-    return Parsed(tuple(terms), frozenset(genres), max(lo) if lo else None, min(hi) if hi else None)
+    if titles and len(plain) >= 2 and (genres or weak):
+        if " ".join(plain) in titles:
+            return Parsed(tuple(plain), frozenset(), year_min, year_max)
+        if "".join(plain) in titles:  # "war games" for "WarGames": the joined spelling is the only indexed token
+            return Parsed((*plain, "".join(plain)), frozenset(), year_min, year_max)
+    if not (terms or genres or lo or hi):
+        terms = weak
+    return Parsed(tuple(terms), frozenset(genres), year_min, year_max)

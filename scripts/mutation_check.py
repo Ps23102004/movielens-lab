@@ -1,0 +1,101 @@
+"""Poor man's mutation test: break one line at a time in a throwaway copy of the repo and require the suite to fail.
+A mutant that survives means the tests do not guard that line. Usage: python3 scripts/mutation_check.py [-j N]
+Killed = pytest exit code 1 (tests failed). Exit codes 2-5 (collection/usage/internal error) and timeouts prove nothing."""
+import os, shutil, subprocess, sys, tempfile
+from concurrent.futures import ThreadPoolExecutor
+
+MUTANTS = [
+    # --- splits / leakage
+    ("mlab/split.py", "[r for r in rs if r.ts > cutoff]", "[r for r in rs if r.ts >= cutoff]", "global split: test overlaps train at the cutoff"),
+    ("mlab/split.py", "[r for r in rs if r.ts <= cutoff]", "[r for r in rs if r.ts < cutoff]", "global split: ties at cutoff dropped from train"),
+    ("mlab/split.py", "rs = sorted(dedupe_latest(ratings), key=lambda r: r.ts)", "rs = sorted(dedupe_latest(ratings), key=lambda r: -r.ts)", "global split: time order reversed"),
+    ("mlab/split.py", "test.append(rs[-1])", "test.append(rs[0])", "leave-last-out picks earliest rating"),
+    ("mlab/split.py", "key=lambda r: (r.ts, r.item))", "key=lambda r: (r.item, r.ts))", "leave-last-out sorts by item before time"),
+    ("mlab/split.py", "if len(rs) < 2:", "if len(rs) < 1:", "leave-last-out empties single-rating users' train"),
+    ("mlab/data.py", "r.ts >= best[k].ts", "r.ts <= best[k].ts", "dedupe keeps the earliest rating"),
+    ("mlab/data.py", "r.ts >= best[k].ts", "r.ts > best[k].ts", "dedupe: earlier input wins ties"),
+    # --- metrics
+    ("mlab/metrics.py", "for r, i in enumerate(_topk(recs, k)) if i in relevant)", "for r, i in enumerate(_topk(recs, k)) if True)", "ndcg counts non-relevant hits"),
+    ("mlab/metrics.py", "/ len(relevant) if relevant else 0.0", "/ k if relevant else 0.0", "recall divides by k"),
+    ("mlab/metrics.py", "i in relevant for i in _topk(recs, k)) / k if k > 0", "i in relevant for i in _topk(recs, k)) / max(len(recs), 1) if k > 0", "precision divides by len(recs)"),
+    ("mlab/metrics.py", "range(min(len(relevant), k)))", "range(len(relevant)))", "ndcg ideal ignores k"),
+    ("mlab/metrics.py", "1 / math.log2(r + 2) for r, i in", "1 / math.log2(r + 3) for r, i in", "ndcg discount off by one"),
+    ("mlab/metrics.py", "d = min(len(relevant), k)", "d = len(relevant)", "map denominator ignores k"),
+    ("mlab/metrics.py", "        if i not in seen:", "        if True:", "duplicates in recs inflate metrics"),
+    ("mlab/metrics.py", "return float(any(i in relevant", "return float(all(i in relevant", "hit_rate requires every item to hit"),
+    ("mlab/metrics.py", "hits += 1\n            s += hits / r", "hits += 1\n            s += 1 / r", "map uses 1/r instead of precision@r"),
+    ("mlab/evaluate.py", "if r.value >= threshold and r.item not in seen[r.user]:", "if r.value >= threshold:", "evaluate: seen items count as relevant"),
+    ("mlab/evaluate.py", "if r.value >= threshold and", "if r.value > threshold and", "evaluate: threshold boundary excluded"),
+    # --- recommenders
+    ("mlab/baselines.py", "return [i for i in self._order if i not in exclude][:k]", "return [i for i in self._order][:k]", "popularity ignores exclude"),
+    ("mlab/baselines.py", "pool = [i for i in self._items if i not in exclude]", "pool = [i for i in self._items]", "random ignores exclude"),
+    ("mlab/recommenders/base.py", "        if exclude:\n            order = order[~np.isin(self.items[order], list(exclude))]", "        if False:\n            order = order[~np.isin(self.items[order], list(exclude))]", "base ranking drops the exclude filter"),
+    ("mlab/recommenders/base.py", "order = order[~np.isin(", "order = order[np.isin(", "base ranking keeps only excluded items"),
+    ("mlab/recommenders/base.py", "s[self.pop == 0] = -np.inf", "s[self.pop == 0] = np.inf", "unrated items ranked first"),
+    ("mlab/recommenders/base.py", "order = np.lexsort((self.items, -self.pop, -s))", "order = np.lexsort((self.items, -self.pop, s))", "ranking ascending by score"),
+    ("mlab/recommenders/base.py", "W.data[a:b] = d if np.any(d != 0) else 1.0", "W.data[a:b] = d", "constant-rating users get no signal"),
+    ("mlab/recommenders/knn.py", "np.fill_diagonal(S, 0.0)", "pass", "item-knn: item is its own neighbour"),
+    ("mlab/recommenders/knn.py", "S /= norm[None, :]", "pass", "item-knn similarity not symmetric"),
+    ("mlab/recommenders/als.py", "rng = np.random.default_rng(self.seed)", "rng = np.random.default_rng()", "als ignores its seed"),
+    ("mlab/recommenders/als.py", "rhs = Y.T @ (M.data[a:b] - self.mu)", "rhs = Y.T @ M.data[a:b]", "als-explicit forgets the global mean"),
+    ("mlab/recommenders/hybrid.py", "s[order] += w / (self.rrf_k + np.arange(1, len(order) + 1))", "s[order] += w / (self.rrf_k - np.arange(1, len(order) + 1))", "hybrid rrf rewards bad ranks"),
+    # --- search
+    ("mlab/search/bm25.py", "mask = self._mask(p)", "mask = np.ones(len(self.movies), dtype=bool)", "bm25 drops all filters"),
+    ("mlab/search/bm25.py", "hit = s > 0 if p.terms else np.ones_like(mask)", "hit = np.ones_like(mask)", "bm25 returns non-matching text"),
+    ("mlab/search/bm25.py", "cand[np.lexsort((-self.pop[cand], -s[cand]))]", "cand[np.lexsort((-self.pop[cand], s[cand]))]", "bm25 ranks worst match first"),
+    ("mlab/search/base.py", "m &= self.years >= p.year_min", "m &= self.years > p.year_min", "bm25 year_min boundary exclusive"),
+    ("mlab/search/base.py", "m &= (self.years <= p.year_max) & (self.years >= 0)", "m &= (self.years <= p.year_max)", "year_max admits year-less movies"),
+    ("mlab/search/base.py", "p.genres <= g for g in self.gkeys", "bool(p.genres & g) for g in self.gkeys", "genre filter is any-of, not all-of"),
+    ("mlab/search/base.py", "if k <= 0 or not query.strip():", "if not query.strip():", "negative k not rejected"),
+    ("mlab/search/query.py", "max(lo) if lo else None", "min(lo) if lo else None", "parser takes loosest lower year bound"),
+    ("mlab/search/query.py", '"before": lambda: hi.append(y - 1)', '"before": lambda: hi.append(y)', "'before 1980' includes 1980"),
+    ("mlab/search/dense.py", "except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException) as e:", "except (ValueError, KeyError, TypeError, http.client.HTTPException) as e:", "ollama down is not caught"),
+    ("mlab/search/dense.py", "m = self._mask(p)[order]", "m = np.ones(len(order), dtype=bool)", "dense ignores filters"),
+    ("mlab/search/dense.py", "if len(out) != len(texts):", "if False:", "embedding count mismatch accepted"),
+    ("mlab/search/hybrid.py", "if self._parsed(query).terms:", "if True:", "fused embeds pure-filter queries"),
+    ("mlab/search/hybrid.py", "return sorted(score, key=lambda i: -score[i])[:depth]", "return sorted(score, key=lambda i: score[i])[:depth]", "fused ranks worst first"),
+    ("mlab/search/text.py", "if not unicodedata.combining(c))", "if True)", "accents not folded"),
+]
+
+
+def pytest_cmd():
+    return [sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider"]
+
+
+IGNORE = shutil.ignore_patterns(".git", ".venv*", ".serena", ".claude", "data", "__pycache__", ".pytest_cache", "*.pyc")
+
+
+def run_mutant(root, mutant):
+    path, old, new, why = mutant
+    with tempfile.TemporaryDirectory() as tmp:
+        shutil.copytree(root, tmp + "/r", ignore=IGNORE)
+        f = f"{tmp}/r/{path}"
+        src = open(f, encoding="utf-8").read()
+        if src.count(old) != 1:  # exactly one hit, or we may be mutating the wrong line
+            return "STALE", path, why, f"pattern found {src.count(old)}x"
+        open(f, "w", encoding="utf-8").write(src.replace(old, new, 1))
+        try:
+            r = subprocess.run(pytest_cmd(), cwd=f"{tmp}/r", capture_output=True, text=True, timeout=300)
+        except subprocess.TimeoutExpired:
+            return "TIMEOUT", path, why, ""
+        # 1 = tests failed; 2-5 = collection/usage/internal errors, which prove nothing about the tests
+        return ("killed" if r.returncode == 1 else "SURVIVED"), path, why, f"exit {r.returncode}"
+
+
+def main():
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    jobs = int(sys.argv[sys.argv.index("-j") + 1]) if "-j" in sys.argv else 4
+    base = subprocess.run(pytest_cmd(), cwd=root, capture_output=True, text=True)
+    if base.returncode != 0:  # a mutant only counts as killed against a green baseline
+        sys.exit("baseline suite is not green; refusing to run mutants\n" + base.stdout[-800:])
+    with ThreadPoolExecutor(jobs) as ex:
+        results = list(ex.map(lambda m: run_mutant(root, m), MUTANTS))
+    for status, path, why, note in results:
+        print(f"{status:8}", path, "-", why, f"({note})" if status != "killed" else "")
+    survived = [r for r in results if r[0] != "killed"]
+    print(f"\n{len(MUTANTS) - len(survived)}/{len(MUTANTS)} mutants killed")
+    sys.exit(1 if survived else 0)
+
+
+if __name__ == "__main__":
+    main()

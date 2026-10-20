@@ -1,4 +1,6 @@
 import csv
+import http.client
+import io
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -9,6 +11,7 @@ import pytest
 
 from mlab.contracts import Movie
 from mlab.search import Bm25Searcher, DenseSearcher, EmbedUnavailable, HybridSearcher, OllamaEmbedder, parse
+from mlab.search.query import title_keys
 from mlab.search.text import words
 
 TINY = Path(__file__).parent / "fixtures" / "tiny"
@@ -62,7 +65,11 @@ def tiny():
     ("scary 1980s", {"horror"}, 1980, 1989, ()),
     ("'80s horror", {"horror"}, 1980, 1989, ()),
     ("00s comedy", {"comedy"}, 2000, 2009, ()),
-    ("20s drama", {"drama"}, 1920, 1929, ()),
+    ("20s drama", {"drama"}, None, None, ()),  # 1920s or 2020s: ambiguous, so no year filter (finding 7)
+    ("'20s drama", {"drama"}, None, None, ()),
+    ("1920s drama", {"drama"}, 1920, 1929, ()),
+    ("2020s drama", {"drama"}, 2020, 2029, ()),
+    ("70s drama", {"drama"}, 1970, 1979, ()),
     ("animated family movies", {"animation", "children"}, None, None, ()),
     ("action before 1980", {"action"}, None, 1979, ()),
     ("drama since 2010", {"drama"}, 2010, None, ()),
@@ -107,8 +114,14 @@ def test_k_larger_than_catalogue(tiny):
     assert len(out) == 3 and len(set(out)) == 3
 
 
-def test_pad_with_text_matches_outside_filter(tiny):
+def test_no_padding_outside_filter_by_default(tiny):
     s = Bm25Searcher().index(*tiny)
+    assert s.search("sci-fi 90s matrix alien", 5) == [5]  # Alien (1979) matches the text but breaks the year filter
+    assert s.search("animated family toy story alien", 10) == [1]  # nor does an Alien-only match pad a genre-filtered list
+
+
+def test_pad_with_text_matches_outside_filter(tiny):
+    s = Bm25Searcher(pad_outside_filter=True).index(*tiny)
     out = s.search("sci-fi 90s matrix alien", 5)  # Matrix passes the filter; Alien (1979) is padded after it
     assert out[:1] == [5] and 3 in out
 
@@ -237,3 +250,103 @@ def test_fused_skips_dense_for_pure_filter_queries(tiny):
     h = HybridSearcher(FakeEmbedder()).index(*tiny)
     b = Bm25Searcher().index(*tiny)
     assert h.search("animated family", 5) == b.search("animated family", 5)
+
+
+# ---- genre/stop words inside titles (finding 3) --------------------------------------------------------------------
+TITLE_CATALOGUE = [
+    Movie(1, "Scary Movie (2000)", 2000, ("Comedy",)), Movie(2, "Scream (1996)", 1996, ("Horror", "Mystery")),
+    Movie(3, "Halloween (1978)", 1978, ("Horror",)),
+    Movie(4, "Mystery Men (1999)", 1999, ("Action", "Comedy", "Fantasy")), Movie(5, "Gosford Park (2001)", 2001, ("Mystery",)),
+    Movie(6, "Funny Games (1997)", 1997, ("Drama", "Thriller")), Movie(7, "Funny Girl (1968)", 1968, ("Comedy", "Musical")),
+    Movie(8, "WarGames (1983)", 1983, ("Drama", "Sci-Fi", "Thriller")), Movie(9, "Paths of Glory (1957)", 1957, ("War",)),
+    Movie(10, "Platoon (1986)", 1986, ("Drama", "War")),
+    Movie(11, "Kid, The (1921)", 1921, ("Comedy", "Drama")), Movie(12, "Toy Story (1995)", 1995, ("Animation", "Children")),
+    Movie(13, "Good Will Hunting (1997)", 1997, ("Drama",)), Movie(14, "Great Escape, The (1963)", 1963, ("Action", "War")),
+    Movie(15, "Twelve Monkeys (a.k.a. 12 Monkeys) (1995)", 1995, ("Sci-Fi", "Thriller")),
+]
+# decoys (the genre readings of the queries) are far more popular than the titles, so the old parse put them first
+TITLE_POP = {1: 1, 2: 100, 3: 90, 4: 1, 5: 100, 6: 1, 7: 100, 8: 1, 9: 100, 10: 90, 11: 1, 12: 50, 13: 1, 14: 1, 15: 1}
+
+
+@pytest.fixture
+def titles():
+    return Bm25Searcher(popularity=TITLE_POP).index(TITLE_CATALOGUE, {})
+
+
+@pytest.mark.parametrize("q,item", [("scary movie", 1), ("mystery men", 4), ("funny games", 6), ("war games", 8), ("the kid", 11),
+                                    ("Scary Movie", 1), ("the great escape", 14), ("12 monkeys", 15), ("mystery men before 2000", 4)])
+def test_titles_containing_genre_words_win(titles, q, item):
+    assert titles.search(q, 1) == [item]
+
+
+def test_genre_queries_still_filter(titles):
+    assert titles.search("scary", 5) == [2, 3]  # Horror, most popular first
+    assert titles.search("war", 5) == [9, 10, 14]
+    assert titles.search("funny 1960s", 5) == [7]
+    assert titles.search("mystery", 5) == [2, 5]  # no title spells just "mystery"
+
+
+def test_parse_title_fallback_is_catalogue_driven():
+    keys = title_keys(m.title for m in TITLE_CATALOGUE)
+    assert parse("scary movie").genres == {"horror"}  # without a catalogue the genre reading stands
+    p = parse("scary movie", keys)
+    assert p.genres == frozenset() and p.terms == ("scary", "movie")
+    assert parse("war games", keys).terms == ("war", "game", "wargame") and not parse("war games", keys).genres  # "WarGames" via spacing
+    assert parse("horror", keys).genres == {"horror"}  # one word is never promoted to a title
+
+
+def test_filter_plus_residual_words_with_no_hit_retries_unparsed(titles):
+    # "1999" is plain text, so no title spells the query; Mystery filter + "men 1999" hits nothing -> unparsed retry
+    assert titles.search("mystery men 1999", 1) == [4]
+    assert titles.search("scary 1980s", 5) == []  # no residual words: a plain empty filter result stays empty
+
+
+def test_quality_words_kept_when_nothing_else_remains():
+    assert parse("good").terms == ("good",) and parse("the best").terms == ("best",) and parse("like").terms == ("like",)
+    assert parse("new").terms == ("new",) and parse("old great").terms == ("old", "great")
+    assert parse("best horror 1980s").terms == () and parse("best horror 1980s").genres == {"horror"}  # still dropped here
+    assert parse("great escape").terms == ("escape",)
+    assert parse("the movie").empty
+
+
+def test_quality_word_only_query_searches(titles):
+    assert titles.search("good", 3) == [13]
+
+
+# ---- dense cache and transport failures (finding 5) ---------------------------------------------------------------------
+@pytest.mark.parametrize("junk", [b"garbage, not an npy file", b"", b"\x93NUMPY\x01\x00truncated"])
+def test_dense_corrupt_cache_is_rebuilt(tiny, tmp_path, junk):
+    e = FakeEmbedder()
+    DenseSearcher(e, cache_dir=tmp_path).index(*tiny)
+    (path,) = tmp_path.glob("*.npy")
+    path.write_bytes(junk)
+    d = DenseSearcher(e, cache_dir=tmp_path).index(*tiny)
+    assert d.available and e.calls == 2  # re-embedded instead of crashing
+    assert DenseSearcher(e, cache_dir=tmp_path).index(*tiny).available and e.calls == 2  # and the cache was healed
+
+
+def test_dense_wrong_shape_cache_is_rebuilt(tiny, tmp_path):
+    e = FakeEmbedder()
+    DenseSearcher(e, cache_dir=tmp_path).index(*tiny)
+    (path,) = tmp_path.glob("*.npy")
+    np.save(path, np.zeros((2, 3), dtype=np.float32))
+    assert DenseSearcher(e, cache_dir=tmp_path).index(*tiny).available and e.calls == 2
+
+
+def test_embedder_maps_http_client_errors(monkeypatch):
+    def incomplete(*a, **k):
+        raise http.client.IncompleteRead(b"par", 10)
+    monkeypatch.setattr("urllib.request.urlopen", incomplete)
+    with pytest.raises(EmbedUnavailable):
+        OllamaEmbedder().embed(["x"])
+    monkeypatch.setattr("urllib.request.urlopen", lambda *a, **k: io.BytesIO(b"null"))  # valid JSON, wrong shape -> TypeError
+    with pytest.raises(EmbedUnavailable):
+        OllamaEmbedder().embed(["x"])
+
+
+def test_dense_survives_incomplete_read_at_index_time(tiny, monkeypatch):
+    def incomplete(*a, **k):
+        raise http.client.IncompleteRead(b"")
+    monkeypatch.setattr("urllib.request.urlopen", incomplete)
+    d = DenseSearcher(OllamaEmbedder()).index(*tiny)
+    assert not d.available and d.search("alien", 3) == []
