@@ -1,5 +1,0 @@
-IMPLEMENTER A. Branch feature/data-eval. Read PLAN.md, README.md, mlab/contracts.py first.
-Build: mlab/data.py (load MovieLens csv dir -> Rating/Movie/tags; works on tests/fixtures/tiny), mlab/split.py (global-time split and per-user leave-last-out; tests prove no future leakage), mlab/metrics.py (Recall@k, Precision@k, NDCG@k, MAP@k, hit rate, item coverage, novelty), mlab/evaluate.py + scripts/run_eval.py (results table for any list of Recommender objects), baselines `random` (seeded) and `popularity` implementing Recommender.
-Do NOT edit mlab/contracts.py. Tests offline, hand-computed metric values (arithmetic in comments), edge cases (empty user, k > catalogue, duplicate ratings, ties).
-Run scripts/get_data.sh once (ml-latest-small, 978 KB, files.grouplens.org; data/ gitignored, never commit data). Record real baseline numbers for random and popularity under both splits in docs/RESULTS-baselines.md with the exact command.
-Small commits on your branch only, no pushes. Final report: what exists, test count, baseline numbers, what you did NOT verify. Do not touch feature/recommender or feature/smart-search areas.
